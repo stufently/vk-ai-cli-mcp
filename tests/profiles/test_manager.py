@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -24,10 +25,11 @@ def test_create_and_list_profile_with_secure_permissions(tmp_path: Path) -> None
     assert profile.slug == "personal"
     assert manager.get("personal").login_hint == "login@example.test"
     assert [item.slug for item in manager.list()] == ["personal"]
-    assert mode(data_dir) == 0o700
-    assert mode(manager.profiles_dir) == 0o700
-    assert mode(paths.directory) == 0o700
-    assert mode(paths.metadata) == 0o600
+    if os.name != "nt":
+        assert mode(data_dir) == 0o700
+        assert mode(manager.profiles_dir) == 0o700
+        assert mode(paths.directory) == 0o700
+        assert mode(paths.metadata) == 0o600
 
 
 @pytest.mark.parametrize(

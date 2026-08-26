@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -20,7 +21,8 @@ def test_cookie_store_persists_only_cookies(tmp_path: Path) -> None:
     assert set(payload) == {"schema_version", "cookies"}
     assert payload["cookies"][0]["value"] == "secret-session"
     assert "must-not-be-written" not in path.read_text(encoding="utf-8")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_cookie_store_repr_does_not_contain_values(tmp_path: Path) -> None:

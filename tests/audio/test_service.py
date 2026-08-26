@@ -97,7 +97,7 @@ def service(tmp_path: Path) -> tuple[CookieAudioService, ProfileManager, list[Fa
     value = CookieAudioService(
         profiles,
         api_factory=api_factory,  # type: ignore[arg-type]
-        audio_factory=lambda _api, _owner_id: FakeAudio(),  # type: ignore[arg-type]
+        audio_factory=lambda _api, _owner_id: FakeAudio(),
     )
     return value, profiles, instances
 

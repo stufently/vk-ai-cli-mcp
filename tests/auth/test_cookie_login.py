@@ -14,7 +14,7 @@ from vk_ai.profiles.manager import ProfileManager
 
 def test_cookie_only_adapter_disables_token_stage() -> None:
     api = object.__new__(CookieOnlyVkApi)
-    api.token = {"access_token": "unexpected"}
+    api.__dict__["token"] = {"access_token": "unexpected"}
 
     api._api_login()
 
