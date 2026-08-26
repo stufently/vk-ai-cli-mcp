@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+import requests
 from pydantic import SecretStr
 
-from vk_ai.auth.cookie_login import CookieOnlyVkApi
+from vk_ai.auth.cookie_login import (
+    REQUEST_TIMEOUT_SECONDS,
+    CookieOnlyVkApi,
+    TimeoutSession,
+    build_cookie_api,
+)
 from vk_ai.auth.manager import CookieAuthManager
 from vk_ai.auth.models import AuthState
 from vk_ai.exceptions import ProfileLockedError, RateLimitedError, SessionDataError
@@ -35,6 +42,39 @@ def test_real_auth_dispatch_reaches_only_cookie_token_noop(tmp_path: Path) -> No
     api.auth()
 
     assert api.token is None
+
+
+def test_timeout_session_applies_default_and_preserves_explicit_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timeouts: list[object] = []
+
+    def fake_request(
+        _session: requests.Session,
+        _method: str | bytes,
+        _url: str | bytes,
+        **kwargs: Any,
+    ) -> requests.Response:
+        timeouts.append(kwargs["timeout"])
+        return cast(requests.Response, object())
+
+    monkeypatch.setattr(requests.Session, "request", fake_request)
+    session = TimeoutSession()
+
+    session.get("https://vk.ru/")
+    session.get("https://vk.ru/", timeout=5)
+
+    assert timeouts == [REQUEST_TIMEOUT_SECONDS, 5]
+
+
+def test_cookie_api_uses_timeout_session(tmp_path: Path) -> None:
+    api = build_cookie_api(
+        login="timeout-test",
+        password=None,
+        cookie_file=str(tmp_path / "cookies.json"),
+    )
+
+    assert isinstance(api.http, TimeoutSession)
 
 
 class FakeApi:
