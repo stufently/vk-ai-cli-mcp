@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+from pathlib import Path
 from typing import Annotated, cast
 
 import typer
@@ -160,9 +162,29 @@ def auth_login(
     def otp_provider() -> str:
         return cast(str, typer.prompt("VK verification code"))
 
-    def captcha_provider(url: str) -> str:
+    def captcha_provider(url: str, image: bytes | None, challenge_url: str | None) -> str:
+        if challenge_url:
+            console.print(f"Complete this VK challenge: {challenge_url}")
+            return cast(
+                str,
+                typer.prompt("Paste the final redirect URL or captcha success token"),
+            )
         console.print(f"Open this VK captcha: {url}")
-        return cast(str, typer.prompt("Captcha answer"))
+        image_path: Path | None = None
+        if image:
+            with tempfile.NamedTemporaryFile(
+                prefix="vk-ai-captcha-",
+                suffix=".jpg",
+                delete=False,
+            ) as captcha_file:
+                captcha_file.write(image)
+                image_path = Path(captcha_file.name)
+            console.print(f"Or open the downloaded image: {image_path}")
+        try:
+            return cast(str, typer.prompt("Captcha answer"))
+        finally:
+            if image_path is not None:
+                image_path.unlink(missing_ok=True)
 
     status = _auth().login(profile, login_value, password, otp_provider, captcha_provider)
     _print_status(status, json_output=False)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, cast
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from pydantic import SecretStr
 from vk_api import exceptions as vk_exceptions
@@ -23,12 +24,30 @@ from vk_ai.profiles.manager import ProfileManager
 
 
 class CaptchaLike(Protocol):
+    redirect_uri: str | None
+
     def get_url(self) -> str: ...
 
-    def try_again(self, key: str) -> Any: ...
+    def get_image(self) -> bytes: ...
+
+    def try_again(
+        self,
+        key: str | None = None,
+        success_token: str | None = None,
+    ) -> Any: ...
 
 
 ApiFactory = Callable[..., CookieOnlyVkApi]
+
+
+def captcha_challenge_url(url: str) -> str:
+    """Make a standalone VK ID challenge return its success token in the URL."""
+    parsed = urlparse(url)
+    if parsed.netloc != "id.vk.ru" or parsed.path != "/not_robot_captcha":
+        return url
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    query.setdefault("redirect", ["https://id.vk.ru/blank.html"])
+    return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
 
 
 class CookieAuthManager:
@@ -47,7 +66,7 @@ class CookieAuthManager:
         login: str,
         password: SecretStr,
         otp_provider: Callable[[], str],
-        captcha_provider: Callable[[str], str],
+        captcha_provider: Callable[[str, bytes | None, str | None], str],
     ) -> AuthStatus:
         paths = self.profiles.paths(profile)
         self.profiles.get(profile)
@@ -57,7 +76,18 @@ class CookieAuthManager:
 
         def captcha_handler(raw_captcha: Any) -> Any:
             captcha = cast(CaptchaLike, raw_captcha)
-            return captcha.try_again(captcha_provider(captcha.get_url()))
+            try:
+                image = captcha.get_image()
+            except Exception:
+                image = None
+            challenge_url = (
+                captcha_challenge_url(captcha.redirect_uri) if captcha.redirect_uri else None
+            )
+            answer = captcha_provider(captcha.get_url(), image, challenge_url)
+            if captcha.redirect_uri:
+                success_token = parse_qs(urlparse(answer).query).get("success_token", [answer])[0]
+                return captcha.try_again(success_token=success_token)
+            return captcha.try_again(answer)
 
         with profile_lock(paths.lock):
             api = self._api_factory(
@@ -124,7 +154,10 @@ class CookieAuthManager:
     @staticmethod
     def _looks_rate_limited(exc: Exception) -> bool:
         message = str(exc).casefold()
-        return "flood" in message or "too many requests" in message or "rate limit" in message
+        return any(
+            marker in message
+            for marker in ("flood", "too many requests", "rate limit", "password_bruteforce")
+        )
 
     @classmethod
     def _raise_safe_auth_error(cls, exc: Exception) -> None:
