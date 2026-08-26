@@ -11,5 +11,7 @@ ALLOWED_VK_HOSTS: Final[frozenset[str]] = frozenset(
         "login.vk.ru",
         "vk.com",
         "www.vk.com",
+        "m.vk.ru",
+        "m.vk.com",
     }
 )

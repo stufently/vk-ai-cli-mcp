@@ -17,5 +17,6 @@ class Profile(BaseModel):
     schema_version: int = PROFILE_SCHEMA_VERSION
     slug: str
     login_hint: str | None = None
+    owner_id: int | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)

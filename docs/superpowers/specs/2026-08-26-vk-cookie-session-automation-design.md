@@ -1,7 +1,7 @@
 # vk-ai-cli-mcp — cookie-first HTTP дизайн-спецификация
 
 - **Дата:** 2026-08-26
-- **Статус:** актуальная; auth/profile vertical slice v0.1 реализован
+- **Статус:** актуальная; auth/profile v0.1 и read-only account/audio/MCP v0.2 реализованы
 - **Заменяет:** browser-first спецификацию от той же даты
 - **Язык этой спецификации:** русский; код, README, сообщения и docstrings — английский
 
@@ -177,8 +177,16 @@ vk-ai doctor
 - не повторяет запрос автоматически;
 - печатает только status/profile, не cookies.
 
-После live-проверки auth добавляются typed actions и MCP: сообщения, стена, реакции, друзья, группы
-и медиа. Для каждого сначала снимается sanitized request/response contract с тестового аккаунта.
+После live-проверки auth добавляются mutable typed actions: сообщения, стена, реакции, друзья и
+группы. Для каждого сначала снимается sanitized request/response contract с тестового аккаунта.
+
+Без учётных данных дополнительно реализованы безопасно подтверждаемые контракты:
+
+- `account whoami` через JSON `feed2.php` (`user.id > 0` означает активную web-сессию);
+- `audio list|search|albums|track|post|popular` через актуальный `vk_api.audio`;
+- bootstrap `VkAudio.users.get` заменён локальным уже определённым owner ID, официальный API не
+  вызывается;
+- read-only MCP tools для profiles/status/whoami/audio, без login, cookies, URL потоков и raw HTTP.
 
 ## 9. MCP policy
 
@@ -222,3 +230,4 @@ Live smoke выполняется отдельно на собственном �
 - [`vk_api` 11.10.1 on PyPI](https://pypi.org/project/vk-api/11.10.1/)
 - [Current Flood Control report](https://github.com/python273/vk_api/issues/548)
 - [`vk_api` private web audio adapter](https://github.com/python273/vk_api/blob/master/vk_api/audio.py)
+- [Official Model Context Protocol Python SDK](https://github.com/modelcontextprotocol/python-sdk)

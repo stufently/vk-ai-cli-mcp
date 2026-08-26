@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vk-ai-cli-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cookie-first CLI foundation for automating your own VK account"
 readme = "README.md"
 license = "MIT"
@@ -20,7 +20,9 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
+  "beautifulsoup4>=4.14,<5",
   "filelock>=3.20,<4",
+  "mcp>=2,<3",
   "platformdirs>=4.5,<5",
   "pydantic>=2.12,<3",
   "requests>=2.32,<3",
@@ -65,5 +67,5 @@ packages = ["vk_ai"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["vk_api", "vk_api.*"]
+module = ["bs4", "mcp", "mcp.*", "vk_api", "vk_api.*"]
 ignore_missing_imports = true

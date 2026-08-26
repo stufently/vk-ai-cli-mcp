@@ -1,8 +1,8 @@
 # VK cookie-session automation — implementation plan
 
-**Status:** Tasks 1–6 are implemented for the local auth/session vertical slice. Live VK login and
-typed account actions remain explicit follow-ups because CI and repository fixtures contain no
-account credentials.
+**Status:** Tasks 1–6 are implemented. The second offline-safe slice adds account identity,
+read-only audio adapters and a read-only MCP server. Live VK login and mutable account actions remain
+explicit follow-ups because CI and repository fixtures contain no account credentials.
 
 **Spec:**
 [`../specs/2026-08-26-vk-cookie-session-automation-design.md`](../specs/2026-08-26-vk-cookie-session-automation-design.md)
@@ -56,6 +56,13 @@ checks, build wheel, inspect repository for secrets, then commit and push task-s
 
 ## Follow-up typed actions
 
-Capture sanitized contracts and implement one at a time: message list/send, own wall post/delete,
-like state, friend requests, group membership and media. Each write action requires explicit target,
-confirmation and postcondition.
+Implemented without live credentials:
+
+- current-account ID via the cookie-authenticated `feed2.php` response;
+- audio list/search/albums/track/post/popular via `vk_api.audio`, with its `users.get` bootstrap
+  replaced locally;
+- read-only MCP tools for profiles, session status, account ID and audio metadata.
+
+Still requires sanitized live contracts, implemented one at a time: message list/send, own wall
+post/delete, like state, friend requests and group membership. Each write action requires explicit
+target, confirmation and postcondition.

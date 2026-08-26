@@ -11,6 +11,8 @@ from pydantic import SecretStr
 from rich.console import Console
 from rich.table import Table
 
+from vk_ai.account import AccountService
+from vk_ai.audio import AudioAlbum, AudioTrack, CookieAudioService
 from vk_ai.auth import AuthStatus, CookieAuthManager
 from vk_ai.config import Settings
 from vk_ai.exceptions import VKAIError
@@ -20,8 +22,14 @@ from vk_ai.version import __version__
 app = typer.Typer(help="Manage cookie-first VK account automation profiles.", no_args_is_help=True)
 profile_app = typer.Typer(help="Create and manage local profiles.")
 auth_app = typer.Typer(help="Log in to VK web sessions without a VK Developers app.")
+account_app = typer.Typer(help="Inspect the authenticated VK account.")
+audio_app = typer.Typer(help="Read VK audio through the web session.")
+mcp_app = typer.Typer(help="Run the read-only MCP server.")
 app.add_typer(profile_app, name="profile")
 app.add_typer(auth_app, name="auth")
+app.add_typer(account_app, name="account")
+app.add_typer(audio_app, name="audio")
+app.add_typer(mcp_app, name="mcp")
 console = Console()
 error_console = Console(stderr=True)
 
@@ -38,6 +46,10 @@ def _profiles() -> ProfileManager:
 
 def _auth() -> CookieAuthManager:
     return CookieAuthManager(_profiles())
+
+
+def _audio() -> CookieAudioService:
+    return CookieAudioService(_profiles())
 
 
 def _print_status(status: AuthStatus, *, json_output: bool) -> None:
@@ -107,6 +119,7 @@ def profile_show(
     else:
         console.print(f"[bold]Profile:[/bold] {profile.slug}")
         console.print(f"[bold]Login hint:[/bold] {profile.login_hint or 'not set'}")
+        console.print(f"[bold]Owner ID:[/bold] {profile.owner_id or 'not resolved'}")
         console.print(f"[bold]Updated:[/bold] {profile.updated_at.isoformat()}")
 
 
@@ -167,6 +180,173 @@ def auth_status(
 def auth_clear(profile: Annotated[str, typer.Argument(help="Local profile name.")]) -> None:
     _auth().clear(profile)
     console.print(f"Cleared local VK cookies for [bold]{profile}[/bold].")
+
+
+@account_app.command("whoami")
+def account_whoami(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    identity = AccountService(_profiles()).whoami(profile)
+    if json_output:
+        typer.echo(json.dumps(identity.model_dump(mode="json"), ensure_ascii=False))
+    else:
+        console.print(f"[bold]{identity.profile}[/bold]: VK user {identity.user_id}")
+
+
+def _print_tracks(tracks: list[AudioTrack], *, json_output: bool) -> None:
+    if json_output:
+        typer.echo(
+            json.dumps([item.model_dump(mode="json") for item in tracks], ensure_ascii=False)
+        )
+        return
+    table = Table("ID", "Artist", "Title", "Duration", "URL")
+    for item in tracks:
+        minutes, seconds = divmod(item.duration, 60)
+        table.add_row(
+            f"{item.owner_id}_{item.id}",
+            item.artist,
+            item.title,
+            f"{minutes}:{seconds:02d}",
+            item.url or "—",
+        )
+    console.print(table)
+
+
+def _print_albums(albums: list[AudioAlbum], *, json_output: bool) -> None:
+    if json_output:
+        typer.echo(
+            json.dumps([item.model_dump(mode="json") for item in albums], ensure_ascii=False)
+        )
+        return
+    table = Table("ID", "Artist", "Title", "Plays", "URL")
+    for item in albums:
+        table.add_row(
+            f"{item.owner_id}_{item.id}",
+            item.artist,
+            item.title,
+            str(item.plays) if item.plays is not None else "—",
+            item.url or "—",
+        )
+    console.print(table)
+
+
+@audio_app.command("list")
+def audio_list(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int | None, typer.Option("--owner-id")] = None,
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+    offset: Annotated[int, typer.Option("--offset", min=0, max=5000)] = 0,
+    include_url: Annotated[bool, typer.Option("--include-url")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    tracks = _audio().list_tracks(
+        profile,
+        owner_id=owner_id,
+        limit=limit,
+        offset=offset,
+        include_url=include_url,
+    )
+    _print_tracks(tracks, json_output=json_output)
+
+
+@audio_app.command("search")
+def audio_search(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    query: Annotated[str, typer.Argument(help="Track or artist query.")],
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+    offset: Annotated[int, typer.Option("--offset", min=0, max=5000)] = 0,
+    include_url: Annotated[bool, typer.Option("--include-url")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    tracks = _audio().search(
+        profile,
+        query,
+        limit=limit,
+        offset=offset,
+        include_url=include_url,
+    )
+    _print_tracks(tracks, json_output=json_output)
+
+
+@audio_app.command("albums")
+def audio_albums(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int | None, typer.Option("--owner-id")] = None,
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+    offset: Annotated[int, typer.Option("--offset", min=0, max=5000)] = 0,
+    include_url: Annotated[bool, typer.Option("--include-url")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    albums = _audio().list_albums(
+        profile,
+        owner_id=owner_id,
+        limit=limit,
+        offset=offset,
+        include_url=include_url,
+    )
+    _print_albums(albums, json_output=json_output)
+
+
+@audio_app.command("track")
+def audio_track(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int, typer.Argument(help="Track owner ID.")],
+    audio_id: Annotated[int, typer.Argument(help="Track ID.")],
+    include_url: Annotated[bool, typer.Option("--include-url")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    track = _audio().get_track(
+        profile,
+        owner_id,
+        audio_id,
+        include_url=include_url,
+    )
+    _print_tracks([track], json_output=json_output)
+
+
+@audio_app.command("post")
+def audio_post(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int, typer.Argument(help="Post owner ID; negative for communities.")],
+    post_id: Annotated[int, typer.Argument(help="Post ID.")],
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+    include_url: Annotated[bool, typer.Option("--include-url")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    tracks = _audio().from_post(
+        profile,
+        owner_id,
+        post_id,
+        limit=limit,
+        include_url=include_url,
+    )
+    _print_tracks(tracks, json_output=json_output)
+
+
+@audio_app.command("popular")
+def audio_popular(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+    offset: Annotated[int, typer.Option("--offset", min=0, max=5000)] = 0,
+    include_url: Annotated[bool, typer.Option("--include-url")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    tracks = _audio().popular(
+        profile,
+        limit=limit,
+        offset=offset,
+        include_url=include_url,
+    )
+    _print_tracks(tracks, json_output=json_output)
+
+
+@mcp_app.command("serve")
+def mcp_serve() -> None:
+    """Serve read-only tools over stdio; authentication remains local to the CLI."""
+    from vk_ai.mcp_server import build_server
+
+    build_server(Settings.from_environment()).run()
 
 
 @app.command("doctor")
