@@ -1,96 +1,320 @@
 # vk-ai-cli-mcp
 
-An early, cookie-first foundation for automating **your own** VK account. It logs in through VK's
-normal web authentication over HTTP, stores the resulting cookie session, and deliberately skips
-the OAuth/token stage associated with an application in VK Developers. A real browser and
-Playwright are not required for the supported login flow.
+Неофициальный CLI и MCP-сервер для автоматизации **собственного** аккаунта VK через обычную
+web-сессию. Программа входит в VK по HTTP, сохраняет cookies и не требует:
 
-This project is pre-alpha. It currently provides profile and session management, authenticated
-account identity, read-only audio actions and a read-only MCP server. There is intentionally no
-arbitrary endpoint tool.
+- приложения в VK Developers;
+- OAuth-токена Desktop app;
+- Playwright, Selenium или установленного браузера.
 
-## Important warning
+Проект находится на стадии pre-alpha. Сейчас реализованы авторизация, локальные профили,
+определение ID аккаунта, read-only операции с аудио и read-only MCP-сервер.
 
-This is unofficial web automation. VK can change its login flow or private endpoints at any time,
-require additional verification, rate-limit requests, or restrict an account. Use a dedicated test
-account first. The project does not rotate proxies, evade challenges, solve captchas, scrape OAuth
-tokens, send bulk messages, or automate accounts you do not own.
+## Что уже работает
 
-Session cookies are bearer credentials. The CLI stores them outside the repository under the OS
-application-data directory with file mode `0600`. Passwords, OTP codes and captcha answers are
-never saved.
+- Вход по телефону или email и паролю.
+- Интерактивный ввод OTP-кода и captcha, если их запросил VK.
+- Сохранение и повторное использование cookie-сессии.
+- Проверка состояния сессии и определение ID текущего пользователя.
+- Просмотр, поиск и получение метаданных аудио через web endpoints VK.
+- Получение аудио из конкретного поста.
+- Read-only MCP tools для AI-клиентов.
+- Несколько независимых локальных профилей.
 
-## Install and run
+Пока не реализованы сообщения, публикации на стене, лайки, друзья и управление группами. Их
+современные web-запросы используют динамические hash-параметры и требуют отдельной проверки на
+собственном тестовом аккаунте.
 
-Python 3.12 or newer and [uv](https://docs.astral.sh/uv/) are recommended:
+## Важное предупреждение
+
+Это неофициальная автоматизация web-интерфейса. VK может изменить протокол входа или private
+endpoints, запросить дополнительную проверку, ограничить частоту запросов или временно ограничить
+аккаунт.
+
+Для первого теста рекомендуется отдельный принадлежащий вам аккаунт. Программа не занимается
+обходом captcha, ротацией proxy, подменой fingerprint, массовыми сообщениями или автоматизацией
+чужих аккаунтов.
+
+Cookies являются полноценными учётными данными. Никому не отправляйте `cookies.json`, пароль,
+OTP-коды или ответы captcha.
+
+## Требования
+
+- Windows, Linux или macOS.
+- Python 3.12 или новее.
+- [Git](https://git-scm.com/).
+- [uv](https://docs.astral.sh/uv/).
+
+Проверка установки:
 
 ```console
-uv sync
-uv run vk-ai profile create personal --login "+79990000000"
-uv run vk-ai auth login personal
-uv run vk-ai auth status personal
-uv run vk-ai account whoami personal
+git --version
+uv --version
 ```
 
-The password is accepted only through a hidden terminal prompt. OTP and captcha prompts appear only
-when VK asks for them. One command performs at most one login attempt and does not retry flood-control
-errors.
+## Установка для тестирования
 
-Useful commands:
+Клонируйте репозиторий и установите зафиксированные зависимости:
+
+```console
+git clone https://github.com/stufently/vk-ai-cli-mcp.git
+cd vk-ai-cli-mcp
+uv sync --frozen
+uv run vk-ai doctor
+```
+
+Команда `doctor` должна показать версию программы, каталог данных и установленную версию
+`vk-api` без значения `error`.
+
+Обновление уже клонированного репозитория:
+
+```console
+git pull --ff-only
+uv sync --frozen
+```
+
+Встроенная справка всегда отражает доступные в установленной версии параметры:
+
+```console
+uv run vk-ai --help
+uv run vk-ai audio --help
+uv run vk-ai audio search --help
+```
+
+## Быстрый старт
+
+### 1. Создайте локальный профиль
+
+`personal` — произвольное локальное имя. Телефон или email сохраняется только как подсказка для
+следующего входа.
+
+```console
+uv run vk-ai profile create personal --login "+79990000000"
+```
+
+Если не хотите сохранять login hint:
+
+```console
+uv run vk-ai profile create personal
+```
+
+Посмотреть созданные профили:
 
 ```console
 uv run vk-ai profile list
 uv run vk-ai profile show personal
-uv run vk-ai auth clear personal
-uv run vk-ai doctor
 ```
 
-Read audio metadata visible to the authenticated account:
+### 2. Выполните вход
 
 ```console
-uv run vk-ai audio list personal --limit 20
-uv run vk-ai audio search personal "artist or track" --limit 20
+uv run vk-ai auth login personal
+```
+
+Во время входа CLI:
+
+1. предупредит о неофициальной автоматизации и спросит подтверждение;
+2. при необходимости запросит телефон или email;
+3. запросит пароль скрытым вводом;
+4. запросит OTP-код, если VK включил подтверждение входа;
+5. покажет URL captcha и запросит ответ, если VK потребовал captcha.
+
+Пароль, OTP и ответ captcha не сохраняются. Чтобы пропустить только текстовое подтверждение риска
+при повторном тесте:
+
+```console
+uv run vk-ai auth login personal --accept-risk
+```
+
+Не запускайте несколько одновременных попыток входа для одного профиля. При Flood Control программа
+не повторяет запрос автоматически — подождите перед следующей попыткой.
+
+### 3. Проверьте сессию
+
+```console
+uv run vk-ai auth status personal
+uv run vk-ai account whoami personal
+```
+
+Ожидаемый результат:
+
+```text
+personal: authenticated
+personal: VK user 123456789
+```
+
+Для машинной обработки доступен JSON:
+
+```console
+uv run vk-ai auth status personal --json
+uv run vk-ai account whoami personal --json
+```
+
+Пример:
+
+```json
+{"profile":"personal","state":"authenticated","detail":null}
+```
+
+## Работа с аудио
+
+Все команды используют сохранённую cookie-сессию. По умолчанию выводятся только метаданные без URL
+аудиопотока.
+
+### Список аудио текущего пользователя
+
+```console
+uv run vk-ai audio list personal
+uv run vk-ai audio list personal --limit 50 --offset 0
+```
+
+Список аудио другого пользователя или сообщества, если он доступен аккаунту:
+
+```console
+uv run vk-ai audio list personal --owner-id 123456789
+uv run vk-ai audio list personal --owner-id -123456789
+```
+
+### Поиск
+
+```console
+uv run vk-ai audio search personal "исполнитель или название"
+uv run vk-ai audio search personal "исполнитель" --limit 10 --json
+```
+
+### Альбомы
+
+```console
 uv run vk-ai audio albums personal
-uv run vk-ai audio track personal OWNER_ID AUDIO_ID
-uv run vk-ai audio post personal POST_OWNER_ID POST_ID
+uv run vk-ai audio albums personal --owner-id 123456789
+```
+
+### Конкретный трек
+
+В VK аудио идентифицируется парой `OWNER_ID` и `AUDIO_ID`:
+
+```console
+uv run vk-ai audio track personal 123456789 987654321
+```
+
+Обе части также показываются в первом столбце результатов `audio list` и `audio search` в формате
+`OWNER_ID_AUDIO_ID`. ID собственного аккаунта можно получить через `account whoami`.
+
+### Аудио из поста
+
+Для поста пользователя:
+
+```console
+uv run vk-ai audio post personal 123456789 42
+```
+
+Для поста сообщества owner ID отрицательный. Маркер `--` завершает разбор CLI-опций:
+
+```console
+uv run vk-ai audio post personal -- -123456789 42
+```
+
+Например, для URL `https://vk.ru/wall-123456789_42` owner ID равен `-123456789`, а post ID — `42`.
+
+### Популярное аудио
+
+```console
 uv run vk-ai audio popular personal
+uv run vk-ai audio popular personal --limit 10 --offset 10
 ```
 
-Stream URLs are omitted by default. The local CLI can include them only after the explicit
-`--include-url` flag; the MCP server never exposes them. Audio support reuses the maintained
-`vk_api.audio` web adapter for `m.vk.ru/audio` and `al_audio.php`. Its normally token-backed
-`users.get` bootstrap is replaced with the authenticated owner ID returned by `feed2.php`, so no
-official VK API method is called.
+### Получение URL аудиопотока
 
-Set `VK_AI_DATA_DIR` to override the application-data location, for example in an isolated test:
+Только локальный CLI может показать URL после явного флага:
 
 ```console
-VK_AI_DATA_DIR=/secure/path uv run vk-ai profile create test
+uv run vk-ai audio track personal 123456789 987654321 --include-url
+uv run vk-ai audio search personal "название" --include-url --json
 ```
 
-`auth clear` removes only the locally stored cookies. It does not terminate other VK sessions on
-the server.
+MCP-сервер URL аудиопотоков никогда не возвращает.
 
-## How browserless login works
+## Локальные профили и выход
 
-The project pins the maintained [`vk_api`](https://github.com/python273/vk_api) compatibility line
-and reuses its VK ID web-login, OTP and cookie handling. `CookieOnlyVkApi` overrides `_api_login`
-with a no-op, so the Desktop-app token stage is never performed. A regression test protects this
-boundary.
-
-Private library calls are isolated in small compatibility modules. If VK or `vk_api` changes these
-flows, the operation fails closed with a sanitized error; it does not fall back to token scraping
-or browser fingerprint spoofing.
-
-## MCP server
-
-Authenticate locally first, then start the stdio server:
+Список и просмотр:
 
 ```console
+uv run vk-ai profile list
+uv run vk-ai profile show personal
+```
+
+Удалить только локальную cookie-сессию, оставив профиль:
+
+```console
+uv run vk-ai auth clear personal
+uv run vk-ai auth status personal
+```
+
+После очистки ожидается состояние `logged_out`. Команда не завершает другие сессии на стороне VK.
+
+Удалить весь локальный профиль вместе с cookies:
+
+```console
+uv run vk-ai profile remove personal
+```
+
+CLI запросит подтверждение. Для автоматизированного тестового окружения есть `--yes`:
+
+```console
+uv run vk-ai profile remove personal --yes
+```
+
+## Где хранятся данные
+
+По умолчанию используется системный каталог данных приложения:
+
+- Linux: `~/.local/share/vk-ai-cli-mcp/`
+- macOS: `~/Library/Application Support/vk-ai-cli-mcp/`
+- Windows: `%LOCALAPPDATA%\vk-ai-cli-mcp\`
+
+Структура одного профиля:
+
+```text
+profiles/personal/
+├── profile.json
+├── cookies.json
+└── profile.lock
+```
+
+На Unix каталог получает права `0700`, а JSON-файлы — `0600`. Пароля, OTP и captcha answer в этих
+файлах нет.
+
+Для изолированного теста можно переопределить каталог.
+
+Linux/macOS:
+
+```console
+export VK_AI_DATA_DIR=/secure/test/vk-ai-data
+uv run vk-ai profile create test
+```
+
+PowerShell:
+
+```powershell
+$env:VK_AI_DATA_DIR = "C:\secure\test\vk-ai-data"
+uv run vk-ai profile create test
+```
+
+Используйте одинаковое значение `VK_AI_DATA_DIR` при создании профиля, входе, запуске команд и MCP.
+
+## MCP-сервер
+
+Сначала выполните вход через локальный CLI. Авторизация намеренно не экспортируется в MCP:
+
+```console
+uv run vk-ai auth login personal
 uv run vk-ai mcp serve
 ```
 
-Example client configuration when this repository is at `/absolute/path/vk-ai-cli-mcp`:
+`mcp serve` запускает stdio-сервер и ожидает MCP-клиента. Отсутствие обычного текстового интерфейса
+после запуска — нормальное поведение.
+
+Пример конфигурации клиента, если репозиторий находится в `/absolute/path/vk-ai-cli-mcp`:
 
 ```json
 {
@@ -110,7 +334,34 @@ Example client configuration when this repository is at `/absolute/path/vk-ai-cl
 }
 ```
 
-Available tools:
+GUI-клиент может не видеть `uv` из пользовательского `PATH`. В этом случае укажите в поле
+`command` абсолютный путь из `which uv` (Linux/macOS) или `where.exe uv` (Windows). Путь к
+репозиторию в `args` также должен быть абсолютным.
+
+Если используется отдельный каталог данных, добавьте окружение:
+
+```json
+{
+  "mcpServers": {
+    "vk": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/absolute/path/vk-ai-cli-mcp",
+        "run",
+        "vk-ai",
+        "mcp",
+        "serve"
+      ],
+      "env": {
+        "VK_AI_DATA_DIR": "/secure/test/vk-ai-data"
+      }
+    }
+  }
+}
+```
+
+Доступные read-only tools:
 
 - `vk_profiles_list`
 - `vk_auth_status`
@@ -121,30 +372,121 @@ Available tools:
 - `vk_audio_from_post`
 - `vk_audio_popular`
 
-All tools are read-only. Login, cookie clearing, stream URLs, raw HTML and arbitrary HTTP requests
-are deliberately absent from MCP.
+MCP не принимает пароль, cookies или token, не выполняет login/logout и не предоставляет raw HTTP.
 
-## Current boundaries
+## Чек-лист для тестировщика
 
-Messages, wall writes, likes, friend requests and group changes are not implemented yet. Their
-private web contracts contain per-page hashes and change frequently; implementing them without a
-sanitized capture from an owned test account would be guesswork. The current code fails closed
-instead of shipping old `al_im.php` or `al_wall.php` payloads copied from legacy scripts.
+Последовательность smoke-теста:
 
-## Development
+1. `uv sync --frozen`
+2. `uv run vk-ai doctor`
+3. `uv run vk-ai profile create test`
+4. `uv run vk-ai auth login test`
+5. `uv run vk-ai auth status test --json`
+6. `uv run vk-ai account whoami test --json`
+7. `uv run vk-ai audio list test --limit 5 --json`
+8. `uv run vk-ai audio search test "известный трек" --limit 5 --json`
+9. При наличии поста с аудио — `audio post`.
+10. При наличии MCP-клиента — проверить список tools и вызвать `vk_auth_status`.
+11. В конце — `uv run vk-ai auth clear test` и повторно проверить `auth status`.
+
+Для проверки нескольких аккаунтов создайте разные профили. Не используйте один профиль для двух
+аккаунтов одновременно.
+
+## Возможные ошибки
+
+### `logged_out`
+
+Cookies отсутствуют или сессия истекла. Повторите:
 
 ```console
-uv sync
+uv run vk-ai auth login personal
+```
+
+### `VK rate-limited the login` или `Flood Control`
+
+Не повторяйте вход сразу. Подождите и запустите одну новую попытку позднее. Программа специально не
+перебирает proxy и не выполняет автоматические повторы.
+
+### `VK requires an additional interactive verification`
+
+VK запросил challenge, который текущий HTTP-flow не смог завершить. Не пытайтесь передавать cookies
+разработчику. Зафиксируйте шаги и безопасный текст ошибки.
+
+### `The profile is busy in another process`
+
+Для этого профиля уже выполняется login или другая операция. Дождитесь завершения первого процесса.
+
+### `VK audio could not be read`
+
+Возможные причины: сессия истекла, раздел скрыт настройками приватности либо VK изменил private audio
+endpoint. Сначала проверьте `auth status` и `account whoami`.
+
+### Команда отсутствует после обновления
+
+Обновите окружение:
+
+```console
+git pull --ff-only
+uv sync --frozen
+uv run vk-ai --version
+```
+
+## Как оформить безопасный баг-репорт
+
+Приложите:
+
+- ОС и её версию;
+- вывод `uv --version`;
+- вывод `uv run python --version`;
+- вывод `uv run vk-ai --version`;
+- вывод `uv run vk-ai doctor`;
+- точную команду без телефона/email;
+- ожидаемый и фактический результат;
+- безопасный текст ошибки и последовательность шагов;
+- использовались ли OTP, captcha и новый или уже существующий профиль — без самих кодов.
+
+Не прикладывайте:
+
+- пароль;
+- телефон или email, если это не требуется отдельно;
+- OTP-код или captcha answer;
+- `cookies.json` или содержимое cookies;
+- `remixsid`, token и полные HTTP headers;
+- несокращённые сетевые дампы, HAR-файлы или скриншоты с личными данными.
+
+## Как работает вход без браузера
+
+Проект использует поддерживаемую линию [`vk_api`](https://github.com/python273/vk_api) для VK ID
+web-login, OTP и cookie jar. Класс `CookieOnlyVkApi` переопределяет `_api_login` пустой реализацией,
+поэтому стадия получения токена Desktop app не запускается.
+
+ID активного аккаунта определяется через cookie-authenticated `feed2.php`. Аудио использует текущий
+web-адаптер `vk_api.audio` для `m.vk.ru/audio` и `al_audio.php`; его обычно token-backed bootstrap
+`users.get` заменён уже определённым owner ID. Официальные методы VK API не вызываются.
+
+При несовместимом изменении VK операция должна завершиться безопасной ошибкой, а не переключиться на
+token scraping, браузерный fingerprint spoofing или произвольный endpoint.
+
+## Разработка
+
+```console
+uv sync --frozen
+uv run ruff format --check .
 uv run ruff check .
 uv run mypy
 uv run pytest
 uv build
 ```
 
-Tests do not contact VK. A live smoke test must use an account owned by the operator and should be
-run manually only after the unit suite passes.
+Unit-тесты не обращаются к VK. Live smoke-тест выполняется отдельно на аккаунте, принадлежащем
+тестировщику.
 
-The current Russian design and implementation plan are in
-[`docs/superpowers/specs/2026-08-26-vk-cookie-session-automation-design.md`](docs/superpowers/specs/2026-08-26-vk-cookie-session-automation-design.md)
-and
-[`docs/superpowers/plans/2026-08-26-vk-cookie-session-automation.md`](docs/superpowers/plans/2026-08-26-vk-cookie-session-automation.md).
+Дизайн и план реализации:
+
+- [`docs/superpowers/specs/2026-08-26-vk-cookie-session-automation-design.md`](docs/superpowers/specs/2026-08-26-vk-cookie-session-automation-design.md)
+- [`docs/superpowers/plans/2026-08-26-vk-cookie-session-automation.md`](docs/superpowers/plans/2026-08-26-vk-cookie-session-automation.md)
+
+## Лицензия
+
+[MIT](LICENSE)
