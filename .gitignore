@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+dist/
+build/
+*.egg-info/
+
+# Never commit local credentials or browser/session artifacts.
+.env
+.env.*
+/profiles/
+cookies.json
+vk_config*.json

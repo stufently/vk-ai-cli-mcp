@@ -1,5 +1,8 @@
 # VK browser account automation — implementation plan
 
+> **SUPERSEDED:** browser-first runtime заменён cookie-first HTTP runtime. Реализацию вести по
+> [`2026-08-26-vk-cookie-session-automation.md`](2026-08-26-vk-cookie-session-automation.md).
+
 **Goal:** построить CLI и MCP-сервер, которые работают с пользовательским аккаунтом VK через
 отдельный persistent browser profile и web UI, без обязательного VK Developers app или user token.
 

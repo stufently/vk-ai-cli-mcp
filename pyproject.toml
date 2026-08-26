@@ -1,0 +1,69 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vk-ai-cli-mcp"
+version = "0.1.0"
+description = "Cookie-first CLI foundation for automating your own VK account"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+authors = [{ name = "vk-ai-cli-mcp contributors" }]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+  "filelock>=3.20,<4",
+  "platformdirs>=4.5,<5",
+  "pydantic>=2.12,<3",
+  "requests>=2.32,<3",
+  "rich>=14,<15",
+  "typer>=0.20,<1",
+  "vk-api>=11.10.1,<12",
+]
+
+[project.scripts]
+vk-ai = "vk_ai.cli:main"
+vk-ai-cli-mcp = "vk_ai.cli:main"
+
+[dependency-groups]
+dev = [
+  "build>=1.3,<2",
+  "mypy>=1.18,<2",
+  "pytest>=8.4,<10",
+  "pytest-cov>=7,<8",
+  "ruff>=0.13,<1",
+  "types-requests>=2.32,<3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vk_ai"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-config --strict-markers"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["vk_ai"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["vk_api", "vk_api.*"]
+ignore_missing_imports = true
