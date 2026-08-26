@@ -50,24 +50,29 @@ class FakeApi:
 
 
 class FakeAudio:
-    def get_iter(self, owner_id: int | None = None, **_kwargs: Any) -> list[dict[str, Any]]:
+    def get_iter(
+        self, owner_id: int | None = None, *, offset: int = 0, **_kwargs: Any
+    ) -> list[dict[str, Any]]:
         assert owner_id in {None, 99}
-        return TRACKS
+        return TRACKS[offset:]
 
     def search(self, query: str, count: int = 100, offset: int = 0) -> list[dict[str, Any]]:
         assert query == "query"
         return TRACKS[offset : offset + count]
 
-    def get_albums_iter(self, owner_id: int | None = None) -> list[dict[str, Any]]:
+    def get_albums_iter(
+        self, owner_id: int | None = None, *, offset: int = 0
+    ) -> list[dict[str, Any]]:
         return [
             {
-                "id": 1,
+                "id": index,
                 "owner_id": owner_id or 42,
-                "title": "Album",
+                "title": f"Album {index}",
                 "artist": "Artist",
                 "plays": 10,
                 "url": "https://m.vk.ru/album",
             }
+            for index in range(offset, 5)
         ]
 
     def get_audio_by_id(self, owner_id: int, audio_id: int) -> dict[str, Any]:
@@ -128,8 +133,16 @@ def test_album_urls_are_omitted_by_default(tmp_path: Path) -> None:
 
     albums = audio.list_albums("owner", limit=1)
 
-    assert albums[0].title == "Album"
+    assert albums[0].title == "Album 0"
     assert albums[0].url is None
+
+
+def test_album_offset_is_delegated_without_client_side_discard(tmp_path: Path) -> None:
+    audio, _profiles, _instances = service(tmp_path)
+
+    albums = audio.list_albums("owner", limit=1, offset=3)
+
+    assert albums[0].id == 3
 
 
 def test_get_track_uses_typed_ids_and_omits_url(tmp_path: Path) -> None:

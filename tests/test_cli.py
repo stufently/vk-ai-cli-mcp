@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
+from vk_ai.audio.models import AudioTrack
 from vk_ai.cli import app
 
 runner = CliRunner()
@@ -51,3 +56,96 @@ def test_doctor_json_is_sanitized(tmp_path: Path) -> None:
     assert "password" not in serialized
     assert "cookie" not in serialized
     assert "token" not in serialized
+
+
+def test_track_accepts_negative_owner_id_as_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requested: list[tuple[str, int, int]] = []
+
+    class FakeAudioService:
+        def get_track(
+            self,
+            profile: str,
+            owner_id: int,
+            audio_id: int,
+            *,
+            include_url: bool,
+        ) -> AudioTrack:
+            requested.append((profile, owner_id, audio_id))
+            return AudioTrack(
+                id=audio_id,
+                owner_id=owner_id,
+                artist="Artist",
+                title="Track",
+                duration=60,
+                url="https://audio.example" if include_url else None,
+            )
+
+    monkeypatch.setattr("vk_ai.cli._audio", FakeAudioService)
+
+    result = runner.invoke(
+        app,
+        [
+            "audio",
+            "track",
+            "personal",
+            "--owner-id",
+            "-123456789",
+            "--audio-id",
+            "987654321",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert requested == [("personal", -123456789, 987654321)]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["audio", "track", "personal", "-123456789", "987654321"],
+        ["audio", "list", "personal", "--limit", "500"],
+        ["profile", "show"],
+        ["audio", "bogus", "personal"],
+    ],
+)
+def test_module_usage_errors_have_no_traceback(
+    tmp_path: Path,
+    arguments: list[str],
+) -> None:
+    environment = os.environ.copy()
+    environment["VK_AI_DATA_DIR"] = str(tmp_path)
+
+    result = subprocess.run(
+        [sys.executable, "-m", "vk_ai", *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    output = f"{result.stdout}\n{result.stderr}".casefold()
+    assert result.returncode == 2
+    assert "error:" in output
+    assert "traceback" not in output
+    assert "site-packages" not in output
+
+
+def test_module_domain_error_has_standard_exit_code_and_no_traceback(tmp_path: Path) -> None:
+    environment = os.environ.copy()
+    environment["VK_AI_DATA_DIR"] = str(tmp_path)
+
+    result = subprocess.run(
+        [sys.executable, "-m", "vk_ai", "profile", "show", "missing"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    output = f"{result.stdout}\n{result.stderr}".casefold()
+    assert result.returncode == 1
+    assert "does not exist" in output
+    assert "traceback" not in output
+    assert "site-packages" not in output

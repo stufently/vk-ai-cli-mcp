@@ -8,7 +8,8 @@ from pydantic import SecretStr
 from vk_ai.auth.cookie_login import CookieOnlyVkApi
 from vk_ai.auth.manager import CookieAuthManager
 from vk_ai.auth.models import AuthState
-from vk_ai.exceptions import RateLimitedError
+from vk_ai.exceptions import ProfileLockedError, RateLimitedError, SessionDataError
+from vk_ai.profiles.locks import profile_lock
 from vk_ai.profiles.manager import ProfileManager
 
 
@@ -67,7 +68,7 @@ class FakeCaptcha:
         return f"accepted:{key}"
 
 
-def test_login_runs_once_and_never_requests_token(tmp_path: Path) -> None:
+def test_login_runs_once_without_persisting_an_unrequested_login_hint(tmp_path: Path) -> None:
     profiles = ProfileManager(tmp_path)
     profiles.create("owner")
     instances: list[FakeApi] = []
@@ -93,7 +94,26 @@ def test_login_runs_once_and_never_requests_token(tmp_path: Path) -> None:
     assert instances[0].token is None
     assert instances[0].otp_result == ("123456", True)
     assert instances[0].captcha_result == "accepted:captcha"
-    assert profiles.get("owner").login_hint == "owner@example.test"
+    assert profiles.get("owner").login_hint is None
+
+
+def test_login_updates_a_hint_that_the_user_chose_to_store(tmp_path: Path) -> None:
+    profiles = ProfileManager(tmp_path)
+    profiles.create("owner", login_hint="old@example.test")
+    manager = CookieAuthManager(
+        profiles,
+        api_factory=lambda **kwargs: FakeApi(**kwargs),  # type: ignore[arg-type]
+    )
+
+    manager.login(
+        "owner",
+        "new@example.test",
+        SecretStr("private-password"),
+        lambda: "123456",
+        lambda _url: "captcha",
+    )
+
+    assert profiles.get("owner").login_hint == "new@example.test"
 
 
 def test_flood_control_is_not_retried(tmp_path: Path) -> None:
@@ -165,3 +185,23 @@ def test_clear_removes_only_local_cookie_file(tmp_path: Path) -> None:
 
     assert not cookie_file.exists()
     assert profiles.paths("owner").metadata.exists()
+
+
+def test_status_preserves_invalid_session_data_error(tmp_path: Path) -> None:
+    profiles = ProfileManager(tmp_path)
+    profiles.create("owner")
+    profiles.paths("owner").cookies.write_text("not-json", encoding="utf-8")
+    manager = CookieAuthManager(profiles)
+
+    with pytest.raises(SessionDataError, match="unreadable"):
+        manager.status("owner")
+
+
+def test_status_preserves_profile_lock_error(tmp_path: Path) -> None:
+    profiles = ProfileManager(tmp_path)
+    profiles.create("owner")
+    profiles.paths("owner").cookies.write_text('{"cookies": []}', encoding="utf-8")
+    manager = CookieAuthManager(profiles)
+
+    with profile_lock(profiles.paths("owner").lock), pytest.raises(ProfileLockedError):
+        manager.status("owner")

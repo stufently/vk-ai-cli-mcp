@@ -106,6 +106,9 @@ uv run vk-ai profile create personal --login "+79990000000"
 uv run vk-ai profile create personal
 ```
 
+В этом случае введённый позже в `auth login` телефон или email также не записывается в профиль.
+Сохранение и последующее обновление подсказки включается только созданием профиля с `--login`.
+
 Посмотреть созданные профили:
 
 ```console
@@ -202,11 +205,13 @@ uv run vk-ai audio albums personal --owner-id 123456789
 В VK аудио идентифицируется парой `OWNER_ID` и `AUDIO_ID`:
 
 ```console
-uv run vk-ai audio track personal 123456789 987654321
+uv run vk-ai audio track personal --owner-id 123456789 --audio-id 987654321
+uv run vk-ai audio track personal --owner-id -123456789 --audio-id 987654321
 ```
 
 Обе части также показываются в первом столбце результатов `audio list` и `audio search` в формате
-`OWNER_ID_AUDIO_ID`. ID собственного аккаунта можно получить через `account whoami`.
+`OWNER_ID_AUDIO_ID`. Отрицательный owner ID обозначает сообщество. ID собственного аккаунта можно
+получить через `account whoami`.
 
 ### Аудио из поста
 
@@ -236,7 +241,7 @@ uv run vk-ai audio popular personal --limit 10 --offset 10
 Только локальный CLI может показать URL после явного флага:
 
 ```console
-uv run vk-ai audio track personal 123456789 987654321 --include-url
+uv run vk-ai audio track personal --owner-id 123456789 --audio-id 987654321 --include-url
 uv run vk-ai audio search personal "название" --include-url --json
 ```
 
@@ -402,6 +407,9 @@ MCP не принимает пароль, cookies или token, не выпол�
 аккаунтов одновременно.
 
 ## Возможные ошибки
+
+Ошибки синтаксиса и аргументов CLI завершаются с кодом `2`, а безопасные ошибки выполнения — с
+кодом `1`. В обоих случаях CLI печатает короткое сообщение без Python traceback и локальных путей.
 
 ### `logged_out`
 

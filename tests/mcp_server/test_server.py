@@ -4,11 +4,21 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
 from mcp import Client
 
 from vk_ai.config import Settings
 from vk_ai.mcp_server import build_server
 from vk_ai.profiles.manager import ProfileManager
+
+
+def test_build_server_uses_default_settings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VK_AI_DATA_DIR", str(tmp_path))
+
+    assert build_server() is not None
 
 
 def test_mcp_exposes_only_read_only_typed_tools(tmp_path: Path) -> None:

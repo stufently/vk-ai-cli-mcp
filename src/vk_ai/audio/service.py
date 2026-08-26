@@ -17,11 +17,15 @@ from vk_ai.profiles.manager import ProfileManager
 
 
 class AudioAdapter(Protocol):
-    def get_iter(self, owner_id: int | None = None, **kwargs: Any) -> Iterable[dict[str, Any]]: ...
+    def get_iter(
+        self, owner_id: int | None = None, *, offset: int = 0, **kwargs: Any
+    ) -> Iterable[dict[str, Any]]: ...
 
     def search(self, query: str, count: int = 100, offset: int = 0) -> Iterable[dict[str, Any]]: ...
 
-    def get_albums_iter(self, owner_id: int | None = None) -> Iterable[dict[str, Any]]: ...
+    def get_albums_iter(
+        self, owner_id: int | None = None, *, offset: int = 0
+    ) -> Iterable[dict[str, Any]]: ...
 
     def get_audio_by_id(self, owner_id: int, audio_id: int) -> dict[str, Any] | list[Any]: ...
 
@@ -83,7 +87,7 @@ class CookieAudioService:
             with profile_lock(paths.lock):
                 api, current_owner_id = self._build_session(profile)
                 adapter = self._audio_factory(api, current_owner_id)
-                records = islice(adapter.get_iter(owner_id=owner_id), offset, offset + limit)
+                records = islice(adapter.get_iter(owner_id=owner_id, offset=offset), limit)
                 return self._tracks(records, include_url=include_url)
         except VKAIError:
             raise
@@ -131,7 +135,7 @@ class CookieAudioService:
             with profile_lock(paths.lock):
                 api, current_owner_id = self._build_session(profile)
                 adapter = self._audio_factory(api, current_owner_id)
-                records = islice(adapter.get_albums_iter(owner_id), offset, offset + limit)
+                records = islice(adapter.get_albums_iter(owner_id, offset=offset), limit)
                 return [
                     AudioAlbum.from_web(dict(item), include_url=include_url) for item in records
                 ]

@@ -8,6 +8,7 @@ import typer
 from pydantic import SecretStr
 from rich.console import Console
 from rich.table import Table
+from typer._click import ClickException as TyperClickException
 
 from vk_ai.account import AccountService
 from vk_ai.audio import AudioAlbum, AudioTrack, CookieAudioService
@@ -290,8 +291,11 @@ def audio_albums(
 @audio_app.command("track")
 def audio_track(
     profile: Annotated[str, typer.Argument(help="Local profile name.")],
-    owner_id: Annotated[int, typer.Argument(help="Track owner ID.")],
-    audio_id: Annotated[int, typer.Argument(help="Track ID.")],
+    owner_id: Annotated[
+        int,
+        typer.Option("--owner-id", help="Track owner ID; negative for communities."),
+    ],
+    audio_id: Annotated[int, typer.Option("--audio-id", help="Track ID.")],
     include_url: Annotated[bool, typer.Option("--include-url")] = False,
     json_output: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -380,7 +384,10 @@ def main() -> None:
         app(standalone_mode=False)
     except VKAIError as exc:
         error_console.print(f"[red]Error:[/red] {exc}")
-        raise SystemExit(2) from None
+        raise SystemExit(1) from None
+    except TyperClickException as exc:
+        exc.show()
+        raise SystemExit(exc.exit_code) from None
     except typer.Exit as exc:
         raise SystemExit(exc.exit_code) from None
     except typer.Abort:

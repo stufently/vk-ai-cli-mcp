@@ -16,6 +16,7 @@ from vk_ai.exceptions import (
     HumanActionRequiredError,
     InvalidCredentialsError,
     RateLimitedError,
+    VKAIError,
 )
 from vk_ai.profiles.locks import profile_lock
 from vk_ai.profiles.manager import ProfileManager
@@ -77,7 +78,8 @@ class CookieAuthManager:
                 )
 
             current = self.profiles.get(profile)
-            self.profiles.save(current.model_copy(update={"login_hint": login}))
+            if current.login_hint is not None:
+                self.profiles.save(current.model_copy(update={"login_hint": login}))
         return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
 
     def status(self, profile: str) -> AuthStatus:
@@ -94,6 +96,8 @@ class CookieAuthManager:
                 )
                 restore_saved_cookies(api)
                 authenticated = bool(api.check_sid())
+        except VKAIError:
+            raise
         except Exception as exc:
             if self._looks_rate_limited(exc):
                 return AuthStatus(
