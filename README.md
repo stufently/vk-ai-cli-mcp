@@ -1,5 +1,7 @@
 # vk-ai-cli-mcp
 
+[![CI](https://github.com/stufently/vk-ai-cli-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/stufently/vk-ai-cli-mcp/actions/workflows/ci.yml)
+
 Неофициальный CLI и MCP-сервер для автоматизации **собственного** аккаунта VK через обычную
 web-сессию. Программа входит в VK по HTTP, сохраняет cookies и не требует:
 
@@ -65,6 +67,12 @@ uv run vk-ai doctor
 
 Команда `doctor` должна показать версию программы, каталог данных и установленную версию
 `vk-api` без значения `error`.
+
+Для безопасного диагностического отчёта без абсолютного пути к каталогу данных:
+
+```console
+uv run vk-ai doctor --json
+```
 
 Обновление уже клонированного репозитория:
 
@@ -440,7 +448,7 @@ uv run vk-ai --version
 - вывод `uv --version`;
 - вывод `uv run python --version`;
 - вывод `uv run vk-ai --version`;
-- вывод `uv run vk-ai doctor`;
+- вывод `uv run vk-ai doctor --json`;
 - точную команду без телефона/email;
 - ожидаемый и фактический результат;
 - безопасный текст ошибки и последовательность шагов;
@@ -481,6 +489,9 @@ uv build
 
 Unit-тесты не обращаются к VK. Live smoke-тест выполняется отдельно на аккаунте, принадлежащем
 тестировщику.
+
+Уязвимости и случайное раскрытие учётных данных следует отправлять только по инструкции из
+[`SECURITY.md`](SECURITY.md), а не в публичный issue.
 
 Дизайн и план реализации:
 

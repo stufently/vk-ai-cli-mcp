@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
-from importlib.metadata import PackageNotFoundError, version
 from typing import Annotated, cast
 
 import typer
@@ -15,6 +13,7 @@ from vk_ai.account import AccountService
 from vk_ai.audio import AudioAlbum, AudioTrack, CookieAudioService
 from vk_ai.auth import AuthStatus, CookieAuthManager
 from vk_ai.config import Settings
+from vk_ai.diagnostics import build_doctor_report
 from vk_ai.exceptions import VKAIError
 from vk_ai.profiles import ProfileManager
 from vk_ai.version import __version__
@@ -350,20 +349,28 @@ def mcp_serve() -> None:
 
 
 @app.command("doctor")
-def doctor() -> None:
+def doctor(
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Emit a sanitized machine-readable diagnostic report."),
+    ] = False,
+) -> None:
     settings = Settings.from_environment()
     settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(settings.data_dir, 0o700)
-    mode = stat.S_IMODE(settings.data_dir.stat().st_mode)
-    try:
-        dependency_version = version("vk-api")
-    except PackageNotFoundError:
-        dependency_version = "missing"
+    report = build_doctor_report(settings.data_dir, profile_count=len(_profiles().list()))
+    if json_output:
+        typer.echo(json.dumps(report, ensure_ascii=False))
+        return
     table = Table("Check", "Value", "Result")
     table.add_row("Version", __version__, "ok")
-    table.add_row("Data directory", str(settings.data_dir), "ok" if mode == 0o700 else "warning")
+    permission_check = report["data_dir_permissions_secure"]
+    permission_result = "ok" if permission_check in {True, None} else "warning"
+    table.add_row("Data directory", str(settings.data_dir), permission_result)
     table.add_row(
-        "vk-api", dependency_version, "ok" if dependency_version != "missing" else "error"
+        "vk-api",
+        str(report["vk_api_version"]),
+        "ok" if report["vk_api_version"] != "missing" else "error",
     )
     console.print(table)
 

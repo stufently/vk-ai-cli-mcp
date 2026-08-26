@@ -1,0 +1,77 @@
+name: Bug report
+description: Report a reproducible CLI, login, audio, or MCP problem without sharing credentials.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never attach passwords, OTP codes, captcha answers, cookies.json, remixsid, tokens, HAR files, or raw HTTP headers.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Installation or doctor
+        - Profile management
+        - Browserless login
+        - Session status or whoami
+        - Audio
+        - MCP server
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: operating-system
+    attributes:
+      label: Operating system
+      placeholder: Ubuntu 24.04, Windows 11, macOS 15, etc.
+    validations:
+      required: true
+
+  - type: textarea
+    id: versions
+    attributes:
+      label: Sanitized diagnostics
+      description: Paste `uv --version` and `uv run vk-ai doctor --json`.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Remove phone numbers, emails, profile secrets, and private URLs.
+      placeholder: |
+        1. uv run vk-ai ...
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result and sanitized error
+      description: Do not paste raw network responses or trace data containing account information.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Secret-safety confirmation
+      options:
+        - label: I removed passwords, OTP/captcha answers, cookies, tokens, phone/email, raw headers, and HAR files.
+          required: true
+        - label: I tested only an account that I own or am authorized to operate.
+          required: true
