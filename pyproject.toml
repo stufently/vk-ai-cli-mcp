@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vk-ai-cli-mcp"
-version = "0.3.0"
+version = "0.3.1"
 description = "Cookie-first CLI foundation for automating your own VK account"
 readme = "README.md"
 license = "MIT"
@@ -21,6 +21,7 @@ classifiers = [
 ]
 dependencies = [
   "beautifulsoup4>=4.14,<5",
+  "curl-cffi>=0.16,<0.17",
   "filelock>=3.20,<4",
   "mcp>=2,<3",
   "platformdirs>=4.5,<5",

@@ -1,29 +1,29 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
+from curl_cffi.requests import Session as CurlSession
 from pydantic import SecretStr
 
 from vk_ai.auth.cookie_login import (
     CURRENT_WEB_LOGIN_URL,
     LEGACY_WEB_LOGIN_URL,
-    REQUEST_TIMEOUT_SECONDS,
-    SAFE_GET_RETRY_COUNT,
     VK_ID_MOBILE_WEB_APP_ID,
     VK_ID_SDK_VERSION,
     VK_ROOT_URL,
     CookieOnlyVkApi,
-    TimeoutSession,
+    VKLoginSession,
     build_cookie_api,
     build_web_login_url,
 )
 from vk_ai.auth.manager import CookieAuthManager, captcha_challenge_url
 from vk_ai.auth.models import AuthState
 from vk_ai.exceptions import ProfileLockedError, RateLimitedError, SessionDataError
+from vk_ai.http_transport import BrowserLikeSession
 from vk_ai.profiles.locks import profile_lock
 from vk_ai.profiles.manager import ProfileManager
 
@@ -52,29 +52,6 @@ def test_real_auth_dispatch_reaches_only_cookie_token_noop(tmp_path: Path) -> No
     assert api.token is None
 
 
-def test_timeout_session_applies_default_and_preserves_explicit_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    timeouts: list[object] = []
-
-    def fake_request(
-        _session: requests.Session,
-        _method: str | bytes,
-        _url: str | bytes,
-        **kwargs: Any,
-    ) -> requests.Response:
-        timeouts.append(kwargs["timeout"])
-        return cast(requests.Response, object())
-
-    monkeypatch.setattr(requests.Session, "request", fake_request)
-    session = TimeoutSession()
-
-    session.get("https://vk.ru/")
-    session.get("https://vk.ru/", timeout=5)
-
-    assert timeouts == [REQUEST_TIMEOUT_SECONDS, 5]
-
-
 def test_web_login_url_uses_current_first_party_bootstrap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -95,64 +72,45 @@ def test_web_login_url_uses_current_first_party_bootstrap(
     }
 
 
-def test_timeout_session_rewrites_vk_api_legacy_login_url(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    requests_seen: list[tuple[str | bytes, str | bytes]] = []
-
-    def fake_request(
-        _session: requests.Session,
-        method: str | bytes,
-        url: str | bytes,
-        **_kwargs: Any,
-    ) -> requests.Response:
-        requests_seen.append((method, url))
-        return cast(requests.Response, object())
-
-    monkeypatch.setattr(requests.Session, "request", fake_request)
-    monkeypatch.setattr(
-        "vk_ai.auth.cookie_login.build_web_login_url",
-        lambda: f"{CURRENT_WEB_LOGIN_URL}?test=1",
-    )
-
-    TimeoutSession().get(LEGACY_WEB_LOGIN_URL)
-
-    assert requests_seen == [("GET", f"{CURRENT_WEB_LOGIN_URL}?test=1")]
-
-
-def test_timeout_session_does_not_download_root_redirect(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    options_seen: list[dict[str, Any]] = []
-
-    def fake_request(
-        _session: requests.Session,
-        _method: str | bytes,
-        _url: str | bytes,
-        **kwargs: Any,
-    ) -> requests.Response:
-        options_seen.append(kwargs)
-        return cast(requests.Response, object())
-
-    monkeypatch.setattr(requests.Session, "request", fake_request)
-
-    TimeoutSession().get(VK_ROOT_URL)
-
-    assert options_seen[0]["allow_redirects"] is False
-
-
-def test_cookie_api_uses_timeout_session(tmp_path: Path) -> None:
+def test_cookie_api_uses_browser_like_session(tmp_path: Path) -> None:
     api = build_cookie_api(
         login="timeout-test",
         password=None,
         cookie_file=str(tmp_path / "cookies.json"),
     )
 
-    assert isinstance(api.http, TimeoutSession)
-    retries = api.http.get_adapter("https://").max_retries
-    assert retries.total == SAFE_GET_RETRY_COUNT
-    assert retries.allowed_methods == frozenset({"GET", "HEAD"})
-    assert "POST" not in retries.allowed_methods
+    assert isinstance(api.http, BrowserLikeSession)
+    assert isinstance(api.http, VKLoginSession)
+    assert api.http.impersonate == "chrome"
+
+
+def test_browser_like_login_session_rewrites_legacy_bootstrap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests_seen: list[tuple[str, str, dict[str, Any]]] = []
+
+    def fake_request(
+        _session: CurlSession,
+        method: str,
+        url: str,
+        **kwargs: Any,
+    ) -> object:
+        requests_seen.append((method, url, kwargs))
+        return object()
+
+    monkeypatch.setattr(CurlSession, "request", fake_request)
+    monkeypatch.setattr(
+        "vk_ai.auth.cookie_login.build_web_login_url",
+        lambda: f"{CURRENT_WEB_LOGIN_URL}?test=1",
+    )
+    session = VKLoginSession()
+
+    session.get(LEGACY_WEB_LOGIN_URL)
+    session.get(VK_ROOT_URL)
+
+    assert requests_seen[0][:2] == ("GET", f"{CURRENT_WEB_LOGIN_URL}?test=1")
+    assert requests_seen[1][2]["allow_redirects"] is False
+    session.close()
 
 
 def test_standalone_captcha_challenge_gets_a_same_origin_redirect() -> None:

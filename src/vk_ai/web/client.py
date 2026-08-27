@@ -10,6 +10,7 @@ import requests
 from vk_ai.auth.manager import read_cookie_records
 from vk_ai.constants import ALLOWED_VK_HOSTS
 from vk_ai.exceptions import SessionDataError, UnsafeRedirectError
+from vk_ai.http_transport import build_http_session
 
 
 class VKWebClient:
@@ -22,14 +23,13 @@ class VKWebClient:
         session: requests.Session | None = None,
         base_url: str = "https://vk.ru/",
     ) -> None:
-        self._session = session or requests.Session()
+        self._session = session or build_http_session()
         self._base_url = self._validated_url(base_url)
         self._load_cookies(cookie_file)
         self._session.headers.update(
             {
                 "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
                 "Accept-Language": "ru,en;q=0.8",
-                "User-Agent": "Mozilla/5.0 vk-ai-cli-mcp/0.1",
             }
         )
 

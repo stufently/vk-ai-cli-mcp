@@ -1,7 +1,8 @@
 # vk-ai-cli-mcp — cookie-first HTTP дизайн-спецификация
 
 - **Дата:** 2026-08-26
-- **Статус:** актуальная; auth/profile v0.1, account/audio v0.2 и typed social/MCP v0.3 реализованы
+- **Статус:** актуальная; auth/profile v0.1, account/audio v0.2, typed social/MCP v0.3 и
+  browser-like HTTP transport v0.3.1 реализованы
 - **Заменяет:** browser-first спецификацию от той же даты
 - **Язык этой спецификации:** русский; код, README, сообщения и docstrings — английский
 
@@ -43,7 +44,8 @@ test: ни `oauth.vk.ru/authorize`, ни `auth.getOauthToken` не должны 
 - Login rate limit строгий: одна активная попытка на профиль, без автоматических повторов.
 - Flood Control немедленно останавливает вход и сообщает retry-later без смены IP или обхода.
 - Captcha не решается сервисом; CLI может показать URL и принять ручной ответ владельца.
-- Нет proxy rotation, fingerprint spoofing, official-app credential injection или token scraping.
+- Нет proxy rotation, случайной смены fingerprint, official-app credential injection или token
+  scraping. Одна стабильная Chrome-совместимая TLS/HTTP2-сигнатура используется всей сессией.
 - Нет массовой регистрации, рассылок, инвайтинга, накрутки и автоматизации чужих аккаунтов.
 - Private web endpoints нестабильны; каждый поддерживаемый action имеет отдельный адаптер и fixture.
 - Generic raw HTTP request не экспортируется через MCP.
@@ -65,7 +67,7 @@ test: ни `oauth.vk.ru/authorize`, ни `auth.getOauthToken` не должны 
           |                    adapters
           +---------+----------+
                     v
-          requests.Session + cookies
+       curl_cffi Session + cookies
                     |
                     v
                 vk.ru web
@@ -149,8 +151,10 @@ class CookieAuthManager:
 - `vk.ru`, `www.vk.ru`, `api.vk.ru`, `login.vk.ru`;
 - временно `vk.com`, `www.vk.com` на период миграции домена.
 
-Redirect на другой registrable domain является ошибкой. Client ставит стабильные обычные headers,
-но не подделывает TLS/browser fingerprint.
+Redirect на другой registrable domain является ошибкой. Client использует `curl_cffi` с одним
+стабильным Chrome-совместимым TLS/JA3 и HTTP/2-профилем и согласованными headers. Профиль не
+ротируется; proxy и внешние captcha-solvers не используются. GET/HEAD могут быть повторены только
+при transport error, POST/write не повторяются.
 
 Raw request method остаётся internal. Public actions задают:
 
