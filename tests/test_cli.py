@@ -18,7 +18,7 @@ runner = CliRunner()
 def test_version_option() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "0.2.0"
+    assert result.stdout.strip() == "0.3.0"
 
 
 def test_login_help_has_no_password_or_cookie_option() -> None:
@@ -48,7 +48,7 @@ def test_doctor_json_is_sanitized(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     report = json.loads(result.stdout)
-    assert report["app_version"] == "0.2.0"
+    assert report["app_version"] == "0.3.0"
     assert report["data_dir_source"] == "environment"
     assert report["profile_count"] == 0
     serialized = result.stdout.casefold()

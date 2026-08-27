@@ -10,6 +10,7 @@ from vk_ai.audio import CookieAudioService
 from vk_ai.auth import CookieAuthManager
 from vk_ai.config import Settings
 from vk_ai.profiles import ProfileManager
+from vk_ai.social import SocialService
 from vk_ai.version import __version__
 
 READ_ONLY = ToolAnnotations(
@@ -19,18 +20,27 @@ READ_ONLY = ToolAnnotations(
     open_world_hint=True,
 )
 
+WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=True,
+)
 
-def build_server(settings: Settings | None = None) -> MCPServer:
+
+def build_server(settings: Settings | None = None, *, allow_write: bool = False) -> MCPServer:
     resolved = settings or Settings.from_environment()
     profiles = ProfileManager(resolved.data_dir)
     auth = CookieAuthManager(profiles)
     account = AccountService(profiles)
     audio = CookieAudioService(profiles)
+    social = SocialService(profiles)
     server = MCPServer(
         "vk-ai-cli-mcp",
         version=__version__,
         instructions=(
-            "Read-only access to VK profiles authenticated locally with `vk-ai auth login`. "
+            "Typed access to VK profiles authenticated locally with `vk-ai auth login`. "
+            "Write tools require server-side --allow-write and per-call confirm=true. "
             "This server never accepts passwords, cookies, tokens, or arbitrary VK endpoints."
         ),
     )
@@ -135,5 +145,118 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             include_url=False,
         )
         return {"tracks": [item.model_dump(mode="json", exclude_none=True) for item in tracks]}
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def vk_messages_list(profile: str, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
+        """List conversations visible to the authenticated web account."""
+        items = social.conversations(profile, limit=limit)
+        return {"conversations": [item.model_dump(mode="json") for item in items]}
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def vk_messages_history(
+        profile: str,
+        peer_id: int,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Read recent text from one explicit conversation."""
+        return social.message_history(profile, peer_id, limit=limit).model_dump(mode="json")
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def vk_wall_list(
+        profile: str,
+        owner_id: int | None = None,
+        limit: int = 20,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """List visible posts from one VK wall."""
+        items = social.wall_posts(profile, owner_id=owner_id, limit=limit)
+        return {"posts": [item.model_dump(mode="json") for item in items]}
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def vk_reactions_get(profile: str, owner_id: int, post_id: int) -> dict[str, Any]:
+        """Read the account's like state for one explicit wall post."""
+        return social.reaction_state(profile, owner_id, post_id).model_dump(mode="json")
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def vk_friends_requests(profile: str, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
+        """List incoming friend requests."""
+        items = social.friend_requests(profile, limit=limit)
+        return {"requests": [item.model_dump(mode="json") for item in items]}
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def vk_groups_get(profile: str, group: str) -> dict[str, Any]:
+        """Read a group's title and membership state."""
+        return social.group_summary(profile, group).model_dump(mode="json")
+
+    if allow_write:
+
+        @server.tool(annotations=WRITE, structured_output=True)
+        def vk_messages_send(
+            profile: str,
+            peer_id: int,
+            message: str,
+            confirm: bool = False,
+        ) -> dict[str, Any]:
+            """Preview or send one text message to one explicit peer."""
+            return social.send_message(profile, peer_id, message, confirm=confirm).model_dump(
+                mode="json"
+            )
+
+        @server.tool(annotations=WRITE, structured_output=True)
+        def vk_wall_post(
+            profile: str,
+            message: str,
+            confirm: bool = False,
+        ) -> dict[str, Any]:
+            """Preview or create one text post on the authenticated account's wall."""
+            return social.wall_post(profile, message, confirm=confirm).model_dump(mode="json")
+
+        @server.tool(annotations=WRITE, structured_output=True)
+        def vk_wall_delete(
+            profile: str,
+            owner_id: int,
+            post_id: int,
+            confirm: bool = False,
+        ) -> dict[str, Any]:
+            """Preview or delete one explicit post from the authenticated account's wall."""
+            return social.wall_delete(profile, owner_id, post_id, confirm=confirm).model_dump(
+                mode="json"
+            )
+
+        @server.tool(annotations=WRITE, structured_output=True)
+        def vk_reactions_set(
+            profile: str,
+            owner_id: int,
+            post_id: int,
+            liked: bool,
+            confirm: bool = False,
+        ) -> dict[str, Any]:
+            """Preview or set the account's like state for one explicit wall post."""
+            return social.set_reaction(
+                profile, owner_id, post_id, liked, confirm=confirm
+            ).model_dump(mode="json")
+
+        @server.tool(annotations=WRITE, structured_output=True)
+        def vk_friends_respond(
+            profile: str,
+            user_id: int,
+            accept: bool,
+            confirm: bool = False,
+        ) -> dict[str, Any]:
+            """Preview or accept/decline one explicit incoming friend request."""
+            return social.respond_friend(profile, user_id, accept, confirm=confirm).model_dump(
+                mode="json"
+            )
+
+        @server.tool(annotations=WRITE, structured_output=True)
+        def vk_groups_membership_set(
+            profile: str,
+            group: str,
+            joined: bool,
+            confirm: bool = False,
+        ) -> dict[str, Any]:
+            """Preview or join/leave one explicit group."""
+            return social.set_group_membership(profile, group, joined, confirm=confirm).model_dump(
+                mode="json"
+            )
 
     return server

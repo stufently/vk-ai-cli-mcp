@@ -1,7 +1,7 @@
 # vk-ai-cli-mcp — cookie-first HTTP дизайн-спецификация
 
 - **Дата:** 2026-08-26
-- **Статус:** актуальная; auth/profile v0.1 и read-only account/audio/MCP v0.2 реализованы
+- **Статус:** актуальная; auth/profile v0.1, account/audio v0.2 и typed social/MCP v0.3 реализованы
 - **Заменяет:** browser-first спецификацию от той же даты
 - **Язык этой спецификации:** русский; код, README, сообщения и docstrings — английский
 
@@ -177,8 +177,10 @@ vk-ai doctor
 - не повторяет запрос автоматически;
 - печатает только status/profile, не cookies.
 
-После live-проверки auth добавляются mutable typed actions: сообщения, стена, реакции, друзья и
-группы. Для каждого сначала снимается sanitized request/response contract с тестового аккаунта.
+После auth используются typed actions над HTML-формами мобильной web-версии: сообщения, стена,
+реакции, входящие заявки в друзья и членство в группах. Динамические hidden/hash-поля извлекаются
+из целевой страницы и не экспортируются из web adapter. Write-запрос не повторяется; после mutation
+проверяется postcondition, а недоказанный результат возвращается как `outcome_unknown`.
 
 Без учётных данных дополнительно реализованы безопасно подтверждаемые контракты:
 
@@ -186,7 +188,9 @@ vk-ai doctor
 - `audio list|search|albums|track|post|popular` через актуальный `vk_api.audio`;
 - bootstrap `VkAudio.users.get` заменён локальным уже определённым owner ID, официальный API не
   вызывается;
-- read-only MCP tools для profiles/status/whoami/audio, без login, cookies, URL потоков и raw HTTP.
+- read-only MCP tools для profiles/status/whoami/audio, без login, cookies, URL потоков и raw HTTP;
+- read-only social tools для messages/wall/reactions/friends/groups;
+- write social tools только при `mcp serve --allow-write` и только после `confirm=true`.
 
 ## 9. MCP policy
 

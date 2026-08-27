@@ -44,3 +44,15 @@ class UnsafeRedirectError(VKAIError):
 
 class SessionDataError(VKAIError):
     pass
+
+
+class IdentityMismatchError(VKAIError):
+    pass
+
+
+class ActionNotAvailableError(VKAIError):
+    pass
+
+
+class OutcomeUnknownError(VKAIError):
+    pass

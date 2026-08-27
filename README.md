@@ -10,8 +10,8 @@ web-сессию. Программа входит в VK по HTTP, сохран�
 - Playwright, Selenium или постоянно запущенного браузера (VK всё равно может потребовать открыть
   одноразовый anti-bot challenge вручную).
 
-Проект находится на стадии pre-alpha. Сейчас реализованы авторизация, локальные профили,
-определение ID аккаунта, read-only операции с аудио и read-only MCP-сервер.
+Проект находится на стадии pre-alpha. Реализованы авторизация, локальные профили, определение ID
+аккаунта, аудио и typed базовые действия с сообщениями, стеной, реакциями, друзьями и группами.
 
 ## Что уже работает
 
@@ -21,12 +21,17 @@ web-сессию. Программа входит в VK по HTTP, сохран�
 - Проверка состояния сессии и определение ID текущего пользователя.
 - Просмотр, поиск и получение метаданных аудио через web endpoints VK.
 - Получение аудио из конкретного поста.
-- Read-only MCP tools для AI-клиентов.
+- Typed read-only MCP tools и отдельно включаемые write tools для AI-клиентов.
 - Несколько независимых локальных профилей.
+- Сообщения: список диалогов, история и отправка одного текста одному адресату.
+- Стена: чтение, публикация на своей стене и удаление собственной записи.
+- Реакции: чтение и установка like-state одного поста.
+- Входящие заявки в друзья: список, принятие и отклонение.
+- Группы: чтение membership-state, вступление и выход.
 
-Пока не реализованы сообщения, публикации на стене, лайки, друзья и управление группами. Их
-современные web-запросы используют динамические hash-параметры и требуют отдельной проверки на
-собственном тестовом аккаунте.
+Социальные действия используют HTML-формы мобильной web-версии VK и их динамические CSRF/hash
+поля. Это private web protocol: после обновлений VK соответствующий адаптер может потребовать
+обновления.
 
 ## Важное предупреждение
 
@@ -252,6 +257,42 @@ uv run vk-ai audio search personal "название" --include-url --json
 
 MCP-сервер URL аудиопотоков никогда не возвращает.
 
+## Базовые действия аккаунта
+
+Все write-команды работают только с одним явно указанным объектом и перед изменением спрашивают
+подтверждение. `--yes` предназначен для уже подтверждённого автоматизированного запуска.
+
+Сообщения:
+
+```console
+uv run vk-ai messages list personal
+uv run vk-ai messages history personal --peer-id 539692719
+uv run vk-ai messages send personal --peer-id 539692719 --message "Тест" --yes
+```
+
+Стена и реакции:
+
+```console
+uv run vk-ai wall list personal
+uv run vk-ai wall post personal --message "Тестовая запись" --yes
+uv run vk-ai wall delete personal --owner-id 123456789 --post-id 42 --yes
+uv run vk-ai reactions get personal --owner-id 123456789 --post-id 42
+uv run vk-ai reactions set personal --owner-id 123456789 --post-id 42 --liked --yes
+```
+
+Заявки в друзья и группы:
+
+```console
+uv run vk-ai friends requests personal
+uv run vk-ai friends respond personal --user-id 123456789 --accept --yes
+uv run vk-ai groups get personal --group club123456789
+uv run vk-ai groups membership personal --group club123456789 --joined --yes
+```
+
+Сервис не делает массовых действий, не повторяет write-запрос после сетевой ошибки и возвращает
+`outcome unknown`, если VK принял запрос, но postcondition нельзя подтвердить. В таком случае сначала
+проверьте состояние вручную или read-командой — не запускайте write повторно вслепую.
+
 ## Локальные профили и выход
 
 Список и просмотр:
@@ -379,7 +420,7 @@ GUI-клиент может не видеть `uv` из пользователь
 }
 ```
 
-Доступные read-only tools:
+Доступные по умолчанию read-only tools:
 
 - `vk_profiles_list`
 - `vk_auth_status`
@@ -389,6 +430,31 @@ GUI-клиент может не видеть `uv` из пользователь
 - `vk_audio_get`
 - `vk_audio_from_post`
 - `vk_audio_popular`
+- `vk_messages_list`
+- `vk_messages_history`
+- `vk_wall_list`
+- `vk_reactions_get`
+- `vk_friends_requests`
+- `vk_groups_get`
+
+Write tools по умолчанию вообще отсутствуют в `tools/list`. Для их регистрации сервер должен быть
+явно запущен так:
+
+```console
+uv run vk-ai mcp serve --allow-write
+```
+
+После этого доступны:
+
+- `vk_messages_send`
+- `vk_wall_post`
+- `vk_wall_delete`
+- `vk_reactions_set`
+- `vk_friends_respond`
+- `vk_groups_membership_set`
+
+Каждый write tool сначала вызывайте с `confirm=false`: он вернёт preview и не обратится к VK.
+Mutation выполняется только при повторном вызове с теми же target-параметрами и `confirm=true`.
 
 MCP не принимает пароль, cookies или token, не выполняет login/logout и не предоставляет raw HTTP.
 
@@ -405,8 +471,11 @@ MCP не принимает пароль, cookies или token, не выпол�
 7. `uv run vk-ai audio list test --limit 5 --json`
 8. `uv run vk-ai audio search test "известный трек" --limit 5 --json`
 9. При наличии поста с аудио — `audio post`.
-10. При наличии MCP-клиента — проверить список tools и вызвать `vk_auth_status`.
-11. В конце — `uv run vk-ai auth clear test` и повторно проверить `auth status`.
+10. Проверить `messages list`, `wall list`, `friends requests` и `groups get` на безопасных целях.
+11. При наличии MCP-клиента — проверить read-only список tools и вызвать `vk_auth_status`.
+12. Для отдельного write-smoke запустить MCP с `--allow-write`, получить preview с `confirm=false`,
+    затем выполнить ровно одно заранее согласованное действие с `confirm=true`.
+13. В конце — `uv run vk-ai auth clear test` и повторно проверить `auth status`.
 
 Для проверки нескольких аккаунтов создайте разные профили. Не используйте один профиль для двух
 аккаунтов одновременно.

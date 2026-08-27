@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, cast
 
 import typer
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 from rich.console import Console
 from rich.table import Table
 from typer._click import ClickException as TyperClickException
@@ -19,6 +19,7 @@ from vk_ai.config import Settings
 from vk_ai.diagnostics import build_doctor_report
 from vk_ai.exceptions import VKAIError
 from vk_ai.profiles import ProfileManager
+from vk_ai.social import SocialService
 from vk_ai.version import __version__
 
 app = typer.Typer(help="Manage cookie-first VK account automation profiles.", no_args_is_help=True)
@@ -26,12 +27,22 @@ profile_app = typer.Typer(help="Create and manage local profiles.")
 auth_app = typer.Typer(help="Log in to VK web sessions without a VK Developers app.")
 account_app = typer.Typer(help="Inspect the authenticated VK account.")
 audio_app = typer.Typer(help="Read VK audio through the web session.")
-mcp_app = typer.Typer(help="Run the read-only MCP server.")
+mcp_app = typer.Typer(help="Run the MCP server.")
+messages_app = typer.Typer(help="Read and send VK messages.")
+wall_app = typer.Typer(help="Create and delete posts on the account's wall.")
+reactions_app = typer.Typer(help="Set reactions on explicit VK objects.")
+friends_app = typer.Typer(help="Read and respond to incoming friend requests.")
+groups_app = typer.Typer(help="Read and change VK group membership.")
 app.add_typer(profile_app, name="profile")
 app.add_typer(auth_app, name="auth")
 app.add_typer(account_app, name="account")
 app.add_typer(audio_app, name="audio")
 app.add_typer(mcp_app, name="mcp")
+app.add_typer(messages_app, name="messages")
+app.add_typer(wall_app, name="wall")
+app.add_typer(reactions_app, name="reactions")
+app.add_typer(friends_app, name="friends")
+app.add_typer(groups_app, name="groups")
 console = Console()
 error_console = Console(stderr=True)
 
@@ -52,6 +63,20 @@ def _auth() -> CookieAuthManager:
 
 def _audio() -> CookieAudioService:
     return CookieAudioService(_profiles())
+
+
+def _social() -> SocialService:
+    return SocialService(_profiles())
+
+
+def _emit_model(value: object) -> None:
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="json")
+    typer.echo(json.dumps(value, ensure_ascii=False))
+
+
+def _confirmed(yes: bool, prompt: str) -> bool:
+    return yes or typer.confirm(prompt)
 
 
 def _print_status(status: AuthStatus, *, json_output: bool) -> None:
@@ -366,12 +391,140 @@ def audio_popular(
     _print_tracks(tracks, json_output=json_output)
 
 
+@messages_app.command("list")
+def messages_list(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+) -> None:
+    items = _social().conversations(profile, limit=limit)
+    _emit_model({"conversations": [item.model_dump(mode="json") for item in items]})
+
+
+@messages_app.command("history")
+def messages_history(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    peer_id: Annotated[int, typer.Option("--peer-id")],
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+) -> None:
+    _emit_model(_social().message_history(profile, peer_id, limit=limit))
+
+
+@messages_app.command("send")
+def messages_send(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    peer_id: Annotated[int, typer.Option("--peer-id")],
+    message: Annotated[str, typer.Option("--message")],
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    confirmed = _confirmed(yes, f"Send one message to VK peer {peer_id}?")
+    _emit_model(_social().send_message(profile, peer_id, message, confirm=confirmed))
+
+
+@wall_app.command("post")
+def wall_post(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    message: Annotated[str, typer.Option("--message")],
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    confirmed = _confirmed(yes, "Create one text post on the authenticated account's wall?")
+    _emit_model(_social().wall_post(profile, message, confirm=confirmed))
+
+
+@wall_app.command("list")
+def wall_list(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int | None, typer.Option("--owner-id")] = None,
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+) -> None:
+    items = _social().wall_posts(profile, owner_id=owner_id, limit=limit)
+    _emit_model({"posts": [item.model_dump(mode="json") for item in items]})
+
+
+@wall_app.command("delete")
+def wall_delete(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int, typer.Option("--owner-id")],
+    post_id: Annotated[int, typer.Option("--post-id")],
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    confirmed = _confirmed(yes, f"Delete wall post {owner_id}_{post_id}?")
+    _emit_model(_social().wall_delete(profile, owner_id, post_id, confirm=confirmed))
+
+
+@reactions_app.command("set")
+def reactions_set(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int, typer.Option("--owner-id")],
+    post_id: Annotated[int, typer.Option("--post-id")],
+    liked: Annotated[bool, typer.Option("--liked/--not-liked")],
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    confirmed = _confirmed(yes, f"Set reaction state for wall post {owner_id}_{post_id}?")
+    _emit_model(_social().set_reaction(profile, owner_id, post_id, liked, confirm=confirmed))
+
+
+@reactions_app.command("get")
+def reactions_get(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    owner_id: Annotated[int, typer.Option("--owner-id")],
+    post_id: Annotated[int, typer.Option("--post-id")],
+) -> None:
+    _emit_model(_social().reaction_state(profile, owner_id, post_id))
+
+
+@friends_app.command("requests")
+def friends_requests(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+) -> None:
+    items = _social().friend_requests(profile, limit=limit)
+    _emit_model({"requests": [item.model_dump(mode="json") for item in items]})
+
+
+@friends_app.command("respond")
+def friends_respond(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    user_id: Annotated[int, typer.Option("--user-id")],
+    accept: Annotated[bool, typer.Option("--accept/--decline")],
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    confirmed = _confirmed(yes, f"Respond to friend request from VK user {user_id}?")
+    _emit_model(_social().respond_friend(profile, user_id, accept, confirm=confirmed))
+
+
+@groups_app.command("get")
+def groups_get(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    group: Annotated[str, typer.Option("--group")],
+) -> None:
+    _emit_model(_social().group_summary(profile, group))
+
+
+@groups_app.command("membership")
+def groups_membership(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    group: Annotated[str, typer.Option("--group")],
+    joined: Annotated[bool, typer.Option("--joined/--left")],
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    confirmed = _confirmed(yes, f"Change membership for VK group {group}?")
+    _emit_model(_social().set_group_membership(profile, group, joined, confirm=confirmed))
+
+
 @mcp_app.command("serve")
-def mcp_serve() -> None:
-    """Serve read-only tools over stdio; authentication remains local to the CLI."""
+def mcp_serve(
+    allow_write: Annotated[
+        bool,
+        typer.Option(
+            "--allow-write",
+            help="Register typed write tools; every call still requires confirm=true.",
+        ),
+    ] = False,
+) -> None:
+    """Serve typed tools over stdio; authentication remains local to the CLI."""
     from vk_ai.mcp_server import build_server
 
-    build_server(Settings.from_environment()).run()
+    build_server(Settings.from_environment(), allow_write=allow_write).run()
 
 
 @app.command("doctor")
