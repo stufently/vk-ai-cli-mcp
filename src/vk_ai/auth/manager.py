@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 from pydantic import SecretStr
 from vk_api import exceptions as vk_exceptions
 
+from vk_ai.auth.cookie_import import load_browser_cookies
 from vk_ai.auth.cookie_login import CookieOnlyVkApi, build_cookie_api, restore_saved_cookies
 from vk_ai.auth.cookie_store import SecureCookieConfig
 from vk_ai.auth.models import AuthState, AuthStatus
@@ -17,6 +18,7 @@ from vk_ai.exceptions import (
     HumanActionRequiredError,
     InvalidCredentialsError,
     RateLimitedError,
+    SessionDataError,
     VKAIError,
 )
 from vk_ai.profiles.locks import profile_lock
@@ -150,6 +152,21 @@ class CookieAuthManager:
         self.profiles.get(profile)
         with profile_lock(paths.lock):
             paths.cookies.unlink(missing_ok=True)
+
+    def import_cookies(self, profile: str, source: Path, *, replace: bool = False) -> int:
+        """Import a browser JSON export without exposing cookie values."""
+        paths = self.profiles.paths(profile)
+        self.profiles.get(profile)
+        cookies = load_browser_cookies(source)
+        with profile_lock(paths.lock):
+            if paths.cookies.exists() and not replace:
+                raise SessionDataError(
+                    "This profile already has saved cookies; pass --replace to overwrite them."
+                )
+            store = SecureCookieConfig(profile, filename=str(paths.cookies))
+            store.cookies = cookies
+            store.save()
+        return len(cookies)
 
     @staticmethod
     def _looks_rate_limited(exc: Exception) -> bool:

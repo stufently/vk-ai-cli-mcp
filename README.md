@@ -19,6 +19,7 @@ web-сессию. Программа входит в VK по HTTP, сохран�
 - Вход по телефону или email и паролю.
 - Интерактивный ввод OTP-кода, обычной captcha и нового VK ID anti-bot challenge.
 - Сохранение и повторное использование cookie-сессии.
+- Безопасный импорт JSON-экспорта cookies из уже авторизованного браузера.
 - Проверка состояния сессии и определение ID текущего пользователя.
 - Просмотр, поиск и получение метаданных аудио через web endpoints VK.
 - Получение аудио из конкретного поста.
@@ -129,6 +130,39 @@ uv run vk-ai profile show personal
 ```console
 uv run vk-ai auth login personal
 ```
+
+Если VK разрешает вход в обычном браузере, но отклоняет password-login с
+`password_bruteforce`, используйте уже авторизованную браузерную сессию. Экспортируйте cookies VK
+в JSON-файл на той же машине и выполните:
+
+```console
+uv run vk-ai auth import-cookies personal --file /secure/path/vk-cookies.json
+uv run vk-ai account whoami personal
+```
+
+Импортер принимает распространённые JSON-форматы:
+
+- массив объектов cookies;
+- объект с полем `cookies`, включая Playwright storage state и внутренний формат проекта.
+
+У каждой записи должны быть как минимум строки `name`, `value`, `domain`; `path` по умолчанию `/`.
+Импортируются только cookies доменов VK, а файл обязан содержать `remixsid` или `remixsid6`.
+Значения нельзя передавать прямо в аргументах CLI. Команда атомарно сохраняет их с правами `0600`
+и по умолчанию сразу проверяет сессию через VK.
+
+Если в профиле уже есть сессия, её замена должна быть явной:
+
+```console
+uv run vk-ai auth import-cookies personal --file /secure/path/vk-cookies.json --replace
+```
+
+`--no-check` разрешает только офлайн-подготовку профиля; перед write-командами всё равно выполните
+`auth status` и `account whoami`. После успешного импорта безопасно удалите исходный экспорт: это
+полноценные учётные данные. Не присылайте файл тестировщику, разработчику или в баг-репорт.
+
+VK может привязывать сессию к сети и устройству. Если импорт на другой машине показывает
+`logged_out`, выполните импорт и запуск MCP на компьютере/сервере с рабочей сессией; изменение
+User-Agent не исправляет отклонённый сервером `remixsid`.
 
 Во время входа CLI:
 
@@ -493,6 +527,12 @@ Cookies отсутствуют или сессия истекла. Повтор�
 
 ```console
 uv run vk-ai auth login personal
+```
+
+Либо импортируйте действующую сессию из локального браузера:
+
+```console
+uv run vk-ai auth import-cookies personal --file /secure/path/vk-cookies.json --replace
 ```
 
 ### `VK rate-limited the login` или `Flood Control`

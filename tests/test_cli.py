@@ -10,6 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from vk_ai.audio.models import AudioTrack
+from vk_ai.auth.models import AuthState, AuthStatus
 from vk_ai.cli import app
 
 runner = CliRunner()
@@ -18,7 +19,7 @@ runner = CliRunner()
 def test_version_option() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "0.3.1"
+    assert result.stdout.strip() == "0.3.2"
 
 
 def test_login_help_has_no_password_or_cookie_option() -> None:
@@ -26,6 +27,65 @@ def test_login_help_has_no_password_or_cookie_option() -> None:
     assert result.exit_code == 0
     assert "--password" not in result.stdout
     assert "--cookie" not in result.stdout
+
+
+def test_import_cookies_uses_a_file_and_checks_the_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "cookies.json"
+    source.write_text("[]", encoding="utf-8")
+    calls: list[tuple[object, ...]] = []
+
+    class FakeAuthManager:
+        def import_cookies(self, profile: str, path: Path, *, replace: bool) -> int:
+            calls.append(("import", profile, path, replace))
+            return 2
+
+        def status(self, profile: str) -> AuthStatus:
+            calls.append(("status", profile))
+            return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
+
+    manager = FakeAuthManager()
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: manager)
+
+    result = runner.invoke(
+        app,
+        ["auth", "import-cookies", "owner", "--file", str(source), "--replace"],
+    )
+
+    assert result.exit_code == 0
+    assert "Imported 2 VK cookies" in result.stdout
+    assert "authenticated" in result.stdout
+    assert calls == [("import", "owner", source.resolve(), True), ("status", "owner")]
+
+
+def test_import_cookies_can_skip_online_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "cookies.json"
+    source.write_text("[]", encoding="utf-8")
+    checked = False
+
+    class FakeAuthManager:
+        def import_cookies(self, profile: str, path: Path, *, replace: bool) -> int:
+            return 1
+
+        def status(self, profile: str) -> AuthStatus:
+            nonlocal checked
+            checked = True
+            return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(
+        app,
+        ["auth", "import-cookies", "owner", "--file", str(source), "--no-check"],
+    )
+
+    assert result.exit_code == 0
+    assert checked is False
 
 
 def test_root_help_lists_cookie_actions_and_mcp() -> None:
@@ -48,7 +108,7 @@ def test_doctor_json_is_sanitized(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     report = json.loads(result.stdout)
-    assert report["app_version"] == "0.3.1"
+    assert report["app_version"] == "0.3.2"
     assert report["data_dir_source"] == "environment"
     assert report["profile_count"] == 0
     serialized = result.stdout.casefold()

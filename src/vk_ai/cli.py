@@ -223,6 +223,37 @@ def auth_status(
     _print_status(_auth().status(profile), json_output=json_output)
 
 
+@auth_app.command("import-cookies")
+def auth_import_cookies(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    source: Annotated[
+        Path,
+        typer.Option(
+            "--file",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            readable=True,
+            resolve_path=True,
+            help="JSON cookie export from a browser; never pass cookie values directly.",
+        ),
+    ],
+    replace: Annotated[
+        bool,
+        typer.Option("--replace", help="Replace cookies already saved in this profile."),
+    ] = False,
+    check: Annotated[
+        bool,
+        typer.Option("--check/--no-check", help="Ask VK to validate the imported session."),
+    ] = True,
+) -> None:
+    manager = _auth()
+    count = manager.import_cookies(profile, source, replace=replace)
+    console.print(f"Imported {count} VK cookies into [bold]{profile}[/bold].")
+    if check:
+        _print_status(manager.status(profile), json_output=False)
+
+
 @auth_app.command("clear")
 def auth_clear(profile: Annotated[str, typer.Argument(help="Local profile name.")]) -> None:
     _auth().clear(profile)
