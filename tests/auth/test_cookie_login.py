@@ -22,7 +22,13 @@ from vk_ai.auth.cookie_login import (
 )
 from vk_ai.auth.manager import CookieAuthManager, captcha_challenge_url
 from vk_ai.auth.models import AuthState
-from vk_ai.exceptions import ProfileLockedError, RateLimitedError, SessionDataError
+from vk_ai.auth.qr_login import QrLoginResult
+from vk_ai.exceptions import (
+    IdentityMismatchError,
+    ProfileLockedError,
+    RateLimitedError,
+    SessionDataError,
+)
 from vk_ai.http_transport import BrowserLikeSession
 from vk_ai.profiles.locks import profile_lock
 from vk_ai.profiles.manager import ProfileManager
@@ -359,6 +365,56 @@ def test_clear_removes_only_local_cookie_file(tmp_path: Path) -> None:
 
     assert not cookie_file.exists()
     assert profiles.paths("owner").metadata.exists()
+
+
+def test_qr_login_persists_verified_cookies_and_owner_id(tmp_path: Path) -> None:
+    profiles = ProfileManager(tmp_path)
+    profiles.create("owner")
+
+    class FakeQrLogin:
+        def login(self, challenge_handler: Any, otp_provider: Any) -> QrLoginResult:
+            del challenge_handler, otp_provider
+            return QrLoginResult(
+                cookies=[{"name": "remixsid", "value": "private-session"}],
+                owner_id=777,
+            )
+
+    manager = CookieAuthManager(
+        profiles,
+        qr_factory=FakeQrLogin,  # type: ignore[arg-type]
+    )
+
+    status = manager.login_qr("owner", lambda _url, _expires: None, lambda: "123456")
+
+    assert status.state is AuthState.AUTHENTICATED
+    assert profiles.get("owner").owner_id == 777
+    assert '"private-session"' in profiles.paths("owner").cookies.read_text(encoding="utf-8")
+
+
+def test_qr_login_refuses_to_replace_session_with_a_different_account(tmp_path: Path) -> None:
+    profiles = ProfileManager(tmp_path)
+    profile = profiles.create("owner")
+    profiles.save(profile.model_copy(update={"owner_id": 123}))
+    cookie_file = profiles.paths("owner").cookies
+    cookie_file.write_text('{"cookies": [{"name": "old"}]}', encoding="utf-8")
+
+    class FakeQrLogin:
+        def login(self, challenge_handler: Any, otp_provider: Any) -> QrLoginResult:
+            del challenge_handler, otp_provider
+            return QrLoginResult(
+                cookies=[{"name": "remixsid", "value": "new-session"}],
+                owner_id=456,
+            )
+
+    manager = CookieAuthManager(
+        profiles,
+        qr_factory=FakeQrLogin,  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(IdentityMismatchError, match="different VK account"):
+        manager.login_qr("owner", lambda _url, _expires: None, lambda: "123456")
+
+    assert "new-session" not in cookie_file.read_text(encoding="utf-8")
 
 
 def test_status_preserves_invalid_session_data_error(tmp_path: Path) -> None:

@@ -12,10 +12,12 @@ from vk_ai.auth.cookie_import import load_browser_cookies
 from vk_ai.auth.cookie_login import CookieOnlyVkApi, build_cookie_api, restore_saved_cookies
 from vk_ai.auth.cookie_store import SecureCookieConfig
 from vk_ai.auth.models import AuthState, AuthStatus
+from vk_ai.auth.qr_login import QrLoginResult, QrWebLogin
 from vk_ai.exceptions import (
     AccountRestrictedError,
     AuthenticationError,
     HumanActionRequiredError,
+    IdentityMismatchError,
     InvalidCredentialsError,
     RateLimitedError,
     SessionDataError,
@@ -40,6 +42,7 @@ class CaptchaLike(Protocol):
 
 
 ApiFactory = Callable[..., CookieOnlyVkApi]
+QrFactory = Callable[[], QrWebLogin]
 
 
 def captcha_challenge_url(url: str) -> str:
@@ -58,9 +61,11 @@ class CookieAuthManager:
         profiles: ProfileManager,
         *,
         api_factory: ApiFactory = build_cookie_api,
+        qr_factory: QrFactory = QrWebLogin,
     ) -> None:
         self.profiles = profiles
         self._api_factory = api_factory
+        self._qr_factory = qr_factory
 
     def login(
         self,
@@ -112,6 +117,28 @@ class CookieAuthManager:
             current = self.profiles.get(profile)
             if current.login_hint is not None:
                 self.profiles.save(current.model_copy(update={"login_hint": login}))
+        return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
+
+    def login_qr(
+        self,
+        profile: str,
+        challenge_handler: Callable[[str, int], None],
+        otp_provider: Callable[[], str],
+    ) -> AuthStatus:
+        paths = self.profiles.paths(profile)
+        self.profiles.get(profile)
+        with profile_lock(paths.lock):
+            metadata = self.profiles.get(profile)
+            result: QrLoginResult = self._qr_factory().login(challenge_handler, otp_provider)
+            if metadata.owner_id is not None and metadata.owner_id != result.owner_id:
+                raise IdentityMismatchError(
+                    "QR approval returned a different VK account than this profile owns."
+                )
+            store = SecureCookieConfig(profile, filename=str(paths.cookies))
+            store.cookies = result.cookies
+            store.save()
+            if metadata.owner_id is None:
+                self.profiles.save(metadata.model_copy(update={"owner_id": result.owner_id}))
         return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
 
     def status(self, profile: str) -> AuthStatus:

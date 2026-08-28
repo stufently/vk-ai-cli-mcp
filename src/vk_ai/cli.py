@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, cast
 
+import qrcode  # type: ignore[import-untyped]
 import typer
 from pydantic import BaseModel, SecretStr
 from rich.console import Console
@@ -14,10 +17,10 @@ from typer._click import ClickException as TyperClickException
 
 from vk_ai.account import AccountService
 from vk_ai.audio import AudioAlbum, AudioTrack, CookieAudioService
-from vk_ai.auth import AuthStatus, CookieAuthManager
+from vk_ai.auth import AuthState, AuthStatus, CookieAuthManager
 from vk_ai.config import Settings, load_local_environment
 from vk_ai.diagnostics import build_doctor_report
-from vk_ai.exceptions import VKAIError
+from vk_ai.exceptions import AuthenticationError, VKAIError
 from vk_ai.profiles import ProfileManager
 from vk_ai.social import SocialService
 from vk_ai.version import __version__
@@ -45,6 +48,12 @@ app.add_typer(friends_app, name="friends")
 app.add_typer(groups_app, name="groups")
 console = Console()
 error_console = Console(stderr=True)
+
+
+class AuthMethod(StrEnum):
+    AUTO = "auto"
+    PASSWORD = "password"
+    QR = "qr"
 
 
 def _version_callback(value: bool) -> None:
@@ -172,6 +181,10 @@ def auth_login(
         bool,
         typer.Option("--accept-risk", help="Acknowledge unofficial web automation risk."),
     ] = False,
+    method: Annotated[
+        AuthMethod,
+        typer.Option("--method", help="Authentication strategy: auto, password or qr."),
+    ] = AuthMethod.AUTO,
 ) -> None:
     metadata = _profiles().get(profile)
     if not accept_risk:
@@ -181,6 +194,18 @@ def auth_login(
         )
         if not typer.confirm("Continue?"):
             raise typer.Abort()
+
+    manager = _auth()
+    if method in {AuthMethod.AUTO, AuthMethod.QR}:
+        saved_status = manager.status(profile)
+        if saved_status.state is AuthState.AUTHENTICATED:
+            _print_status(saved_status, json_output=False)
+            return
+
+    if method is AuthMethod.QR:
+        _run_qr_login(manager, profile)
+        return
+
     login_value = login or metadata.login_hint or typer.prompt("VK phone or email")
     password = SecretStr(typer.prompt("VK password", hide_input=True))
 
@@ -211,7 +236,36 @@ def auth_login(
             if image_path is not None:
                 image_path.unlink(missing_ok=True)
 
-    status = _auth().login(profile, login_value, password, otp_provider, captcha_provider)
+    try:
+        status = manager.login(profile, login_value, password, otp_provider, captcha_provider)
+    except AuthenticationError as exc:
+        if method is AuthMethod.PASSWORD:
+            raise
+        console.print(f"[yellow]Password login unavailable: {exc}[/yellow]")
+        console.print("Falling back to QR approval without another password attempt.")
+        _run_qr_login(manager, profile)
+        return
+    _print_status(status, json_output=False)
+
+
+def _run_qr_login(manager: CookieAuthManager, profile: str) -> None:
+    def challenge_handler(url: str, remaining_seconds: int) -> None:
+        console.print(
+            f"Approve this login in the VK mobile app within {remaining_seconds} seconds:"
+        )
+        qr = qrcode.QRCode(border=1)
+        qr.add_data(url)
+        qr.make(fit=True)
+        output = io.StringIO()
+        qr.print_ascii(out=output, invert=True)
+        console.print(output.getvalue(), markup=False, highlight=False, end="")
+        console.print(url, markup=False, highlight=False)
+        console.print("Waiting for VK approval…")
+
+    def otp_provider() -> str:
+        return cast(str, typer.prompt("VK QR confirmation code"))
+
+    status = manager.login_qr(profile, challenge_handler, otp_provider)
     _print_status(status, json_output=False)
 
 

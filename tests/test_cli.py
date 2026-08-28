@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -12,6 +14,7 @@ from typer.testing import CliRunner
 from vk_ai.audio.models import AudioTrack
 from vk_ai.auth.models import AuthState, AuthStatus
 from vk_ai.cli import app
+from vk_ai.exceptions import RateLimitedError
 
 runner = CliRunner()
 
@@ -19,7 +22,7 @@ runner = CliRunner()
 def test_version_option() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "0.3.4"
+    assert result.stdout.strip() == "0.4.0"
 
 
 def test_login_help_has_no_password_or_cookie_option() -> None:
@@ -27,6 +30,147 @@ def test_login_help_has_no_password_or_cookie_option() -> None:
     assert result.exit_code == 0
     assert "--password" not in result.stdout
     assert "--cookie" not in result.stdout
+    assert "--method" in result.stdout
+    assert "auto" in result.stdout
+    assert "password" in result.stdout
+    assert "qr" in result.stdout
+
+
+def test_auto_login_reuses_an_authenticated_session_without_prompts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeAuthManager:
+        def status(self, profile: str) -> AuthStatus:
+            return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
+
+        def login(self, *_args: Any, **_kwargs: Any) -> AuthStatus:
+            raise AssertionError("password login must not run for an authenticated session")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+    monkeypatch.setattr(
+        "vk_ai.cli._profiles",
+        lambda: SimpleNamespace(get=lambda _profile: SimpleNamespace(login_hint=None)),
+    )
+
+    result = runner.invoke(
+        app,
+        ["auth", "login", "owner", "--method", "auto", "--accept-risk"],
+    )
+
+    assert result.exit_code == 0
+    assert "authenticated" in result.stdout
+    assert "password" not in result.stdout.casefold()
+
+
+def test_auto_login_tries_password_once_then_falls_back_to_qr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    password_calls = 0
+    qr_calls: list[str] = []
+
+    class FakeAuthManager:
+        def status(self, profile: str) -> AuthStatus:
+            return AuthStatus(profile=profile, state=AuthState.LOGGED_OUT)
+
+        def login(self, *_args: Any, **_kwargs: Any) -> AuthStatus:
+            nonlocal password_calls
+            password_calls += 1
+            raise RateLimitedError("VK rate-limited the login.")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+    monkeypatch.setattr(
+        "vk_ai.cli._profiles",
+        lambda: SimpleNamespace(get=lambda _profile: SimpleNamespace(login_hint=None)),
+    )
+    monkeypatch.setattr(
+        "vk_ai.cli._run_qr_login",
+        lambda _manager, profile: qr_calls.append(profile),
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "auth",
+            "login",
+            "owner",
+            "--login",
+            "owner@example.test",
+            "--method",
+            "auto",
+            "--accept-risk",
+        ],
+        input="private-password\n",
+    )
+
+    assert result.exit_code == 0
+    assert password_calls == 1
+    assert qr_calls == ["owner"]
+    assert "Falling back to QR" in result.stdout
+
+
+def test_qr_login_method_does_not_prompt_for_a_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    qr_calls: list[str] = []
+
+    class FakeAuthManager:
+        def status(self, profile: str) -> AuthStatus:
+            return AuthStatus(profile=profile, state=AuthState.LOGGED_OUT)
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+    monkeypatch.setattr(
+        "vk_ai.cli._profiles",
+        lambda: SimpleNamespace(get=lambda _profile: SimpleNamespace(login_hint=None)),
+    )
+    monkeypatch.setattr(
+        "vk_ai.cli._run_qr_login",
+        lambda _manager, profile: qr_calls.append(profile),
+    )
+
+    result = runner.invoke(
+        app,
+        ["auth", "login", "owner", "--method", "qr", "--accept-risk"],
+    )
+
+    assert result.exit_code == 0
+    assert qr_calls == ["owner"]
+    assert "password" not in result.stdout.casefold()
+
+
+def test_password_login_method_does_not_fall_back_to_qr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeAuthManager:
+        def login(self, *_args: Any, **_kwargs: Any) -> AuthStatus:
+            raise RateLimitedError("VK rate-limited the login.")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+    monkeypatch.setattr(
+        "vk_ai.cli._profiles",
+        lambda: SimpleNamespace(get=lambda _profile: SimpleNamespace(login_hint=None)),
+    )
+    monkeypatch.setattr(
+        "vk_ai.cli._run_qr_login",
+        lambda _manager, _profile: pytest.fail("QR fallback must be disabled"),
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "auth",
+            "login",
+            "owner",
+            "--login",
+            "owner@example.test",
+            "--method",
+            "password",
+            "--accept-risk",
+        ],
+        input="private-password\n",
+    )
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, RateLimitedError)
 
 
 def test_import_cookies_uses_a_file_and_checks_the_session(
@@ -117,7 +261,7 @@ def test_doctor_json_is_sanitized(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     report = json.loads(result.stdout)
-    assert report["app_version"] == "0.3.4"
+    assert report["app_version"] == "0.4.0"
     assert report["data_dir_source"] == "environment"
     assert report["profile_count"] == 0
     assert report["proxy_configured"] is True
