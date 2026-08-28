@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer._click.utils import strip_ansi
 from typer.testing import CliRunner
 
 from vk_ai.audio.models import AudioTrack
@@ -33,12 +34,13 @@ def test_login_help_has_no_password_or_cookie_option() -> None:
         terminal_width=160,
     )
     assert result.exit_code == 0
-    assert "--password" not in result.stdout
-    assert "--cookie" not in result.stdout
-    assert "--method" in result.stdout
-    assert "auto" in result.stdout
-    assert "password" in result.stdout
-    assert "qr" in result.stdout
+    help_output = strip_ansi(result.stdout)
+    assert "--password" not in help_output
+    assert "--cookie" not in help_output
+    assert "--method" in help_output
+    assert "auto" in help_output
+    assert "password" in help_output
+    assert "qr" in help_output
 
 
 def test_auto_login_reuses_an_authenticated_session_without_prompts(
