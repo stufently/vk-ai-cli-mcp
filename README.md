@@ -402,6 +402,32 @@ uv run vk-ai profile create test
 Один фиксированный HTTP(S) или SOCKS5-прокси можно применить ко всем запросам VK через переменные
 окружения. Адрес обязательно содержит схему, host и port; логин и пароль задаются отдельно.
 
+Для локального запуска удобнее создать `.env` в корне репозитория. Он автоматически читается
+командами `vk-ai`, но не попадает в Git. Скопируйте безопасный шаблон и замените значения:
+
+Linux/macOS:
+
+```console
+cp .env.example .env
+chmod 600 .env
+```
+
+PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+```dotenv
+VK_AI_PROXY_URL=socks5h://proxy.example:1080
+VK_AI_PROXY_USERNAME=proxy-login
+VK_AI_PROXY_PASSWORD=proxy-password
+```
+
+Файл ищется в текущем рабочем каталоге. При запуске MCP через приведённый ниже
+`uv --directory /absolute/path/vk-ai-cli-mcp` это корень репозитория. Уже экспортированные
+переменные имеют приоритет над `.env`; неизвестные приложению ключи из файла не загружаются.
+
 Linux/macOS:
 
 ```console

@@ -15,7 +15,7 @@ from typer._click import ClickException as TyperClickException
 from vk_ai.account import AccountService
 from vk_ai.audio import AudioAlbum, AudioTrack, CookieAudioService
 from vk_ai.auth import AuthStatus, CookieAuthManager
-from vk_ai.config import Settings
+from vk_ai.config import Settings, load_local_environment
 from vk_ai.diagnostics import build_doctor_report
 from vk_ai.exceptions import VKAIError
 from vk_ai.profiles import ProfileManager
@@ -597,6 +597,7 @@ def doctor(
 
 def main() -> None:
     try:
+        load_local_environment()
         app(standalone_mode=False)
     except VKAIError as exc:
         error_console.print(f"[red]Error:[/red] {exc}")

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from dotenv import dotenv_values
 from platformdirs import user_data_path
 
 from vk_ai.constants import APP_NAME
@@ -14,6 +15,28 @@ PROXY_URL_ENV = "VK_AI_PROXY_URL"
 PROXY_USERNAME_ENV = "VK_AI_PROXY_USERNAME"
 PROXY_PASSWORD_ENV = "VK_AI_PROXY_PASSWORD"
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks5", "socks5h"})
+LOCAL_ENV_NAMES = (
+    "VK_AI_DATA_DIR",
+    PROXY_URL_ENV,
+    PROXY_USERNAME_ENV,
+    PROXY_PASSWORD_ENV,
+)
+
+
+def load_local_environment(path: Path | None = None) -> bool:
+    """Load supported VK_AI settings from a local .env without overriding the process."""
+    env_path = path if path is not None else Path.cwd() / ".env"
+    if not env_path.is_file():
+        return False
+    try:
+        values = dotenv_values(env_path)
+    except (OSError, UnicodeError) as exc:
+        raise ConfigurationError("Unable to read the local .env configuration file.") from exc
+    for name in LOCAL_ENV_NAMES:
+        value = values.get(name)
+        if value is not None:
+            os.environ.setdefault(name, value)
+    return True
 
 
 @dataclass(frozen=True, slots=True)

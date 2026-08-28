@@ -19,7 +19,7 @@ runner = CliRunner()
 def test_version_option() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "0.3.3"
+    assert result.stdout.strip() == "0.3.4"
 
 
 def test_login_help_has_no_password_or_cookie_option() -> None:
@@ -117,7 +117,7 @@ def test_doctor_json_is_sanitized(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     report = json.loads(result.stdout)
-    assert report["app_version"] == "0.3.3"
+    assert report["app_version"] == "0.3.4"
     assert report["data_dir_source"] == "environment"
     assert report["profile_count"] == 0
     assert report["proxy_configured"] is True
@@ -151,6 +151,45 @@ def test_module_proxy_configuration_error_has_no_secret_or_traceback(tmp_path: P
     assert "private-password" not in output
     assert "traceback" not in output
     assert "site-packages" not in output
+
+
+def test_module_loads_proxy_from_local_dotenv(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    (tmp_path / ".env").write_text(
+        f"VK_AI_DATA_DIR={data_dir}\n"
+        "VK_AI_PROXY_URL=socks5h://proxy.example:1080\n"
+        "VK_AI_PROXY_USERNAME=private-proxy-user\n"
+        "VK_AI_PROXY_PASSWORD=private-proxy-password\n"
+        "UNRELATED_SECRET=must-not-be-loaded\n",
+        encoding="utf-8",
+    )
+    environment = os.environ.copy()
+    for name in (
+        "VK_AI_DATA_DIR",
+        "VK_AI_PROXY_URL",
+        "VK_AI_PROXY_USERNAME",
+        "VK_AI_PROXY_PASSWORD",
+        "UNRELATED_SECRET",
+    ):
+        environment.pop(name, None)
+
+    result = subprocess.run(
+        [sys.executable, "-m", "vk_ai", "doctor", "--json"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env=environment,
+    )
+
+    assert result.returncode == 0
+    report = json.loads(result.stdout)
+    assert report["proxy_configured"] is True
+    assert report["proxy_auth_configured"] is True
+    output = f"{result.stdout}\n{result.stderr}"
+    assert "private-proxy-user" not in output
+    assert "private-proxy-password" not in output
+    assert "must-not-be-loaded" not in output
 
 
 def test_track_accepts_negative_owner_id_as_option(

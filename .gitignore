@@ -13,6 +13,7 @@ build/
 # Never commit local credentials or browser/session artifacts.
 .env
 .env.*
+!.env.example
 /profiles/
 cookies.json
 vk_config*.json

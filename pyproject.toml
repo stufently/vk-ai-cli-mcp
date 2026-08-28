@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vk-ai-cli-mcp"
-version = "0.3.3"
+version = "0.3.4"
 description = "Cookie-first CLI foundation for automating your own VK account"
 readme = "README.md"
 license = "MIT"
@@ -26,6 +26,7 @@ dependencies = [
   "mcp>=2,<3",
   "platformdirs>=4.5,<5",
   "pydantic>=2.12,<3",
+  "python-dotenv>=1.2.3,<2",
   "requests>=2.32,<3",
   "rich>=14,<15",
   "typer>=0.20,<1",
