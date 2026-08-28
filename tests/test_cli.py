@@ -26,7 +26,12 @@ def test_version_option() -> None:
 
 
 def test_login_help_has_no_password_or_cookie_option() -> None:
-    result = runner.invoke(app, ["auth", "login", "--help"])
+    result = runner.invoke(
+        app,
+        ["auth", "login", "--help"],
+        color=False,
+        terminal_width=160,
+    )
     assert result.exit_code == 0
     assert "--password" not in result.stdout
     assert "--cookie" not in result.stdout
