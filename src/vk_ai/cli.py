@@ -568,7 +568,12 @@ def doctor(
     settings = Settings.from_environment()
     settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(settings.data_dir, 0o700)
-    report = build_doctor_report(settings.data_dir, profile_count=len(_profiles().list()))
+    report = build_doctor_report(
+        settings.data_dir,
+        profile_count=len(_profiles().list()),
+        proxy_configured=settings.proxy is not None,
+        proxy_auth_configured=settings.proxy is not None and settings.proxy.auth is not None,
+    )
     if json_output:
         typer.echo(json.dumps(report, ensure_ascii=False))
         return
@@ -581,6 +586,11 @@ def doctor(
         "vk-api",
         str(report["vk_api_version"]),
         "ok" if report["vk_api_version"] != "missing" else "error",
+    )
+    table.add_row(
+        "Proxy",
+        "configured" if report["proxy_configured"] else "not configured",
+        "ok",
     )
     console.print(table)
 

@@ -11,6 +11,8 @@ from curl_cffi.requests.exceptions import RequestException
 from curl_cffi.requests.models import Response
 from requests import RequestException as RequestsCompatibilityError
 
+from vk_ai.config import ProxySettings, Settings
+
 REQUEST_TIMEOUT_SECONDS = 30
 SAFE_GET_RETRY_COUNT = 2
 BROWSER_IMPERSONATE_TARGET = "chrome"
@@ -61,15 +63,23 @@ class VkCookieJar:
 class BrowserLikeSession:
     """Requests-compatible HTTP/2 session with one stable browser transport profile."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, proxy: ProxySettings | None = None) -> None:
+        resolved_proxy = proxy if proxy is not None else Settings.from_environment().proxy
+        proxy_options: dict[str, Any] = {}
+        if resolved_proxy is not None:
+            proxy_options["proxy"] = resolved_proxy.url
+            if resolved_proxy.auth is not None:
+                proxy_options["proxy_auth"] = resolved_proxy.auth
         self._session: CurlSession[Response] = CurlSession(
             impersonate=BROWSER_IMPERSONATE_TARGET,
             timeout=REQUEST_TIMEOUT_SECONDS,
             headers={"Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8"},
+            **proxy_options,
         )
         self.headers = self._session.headers
         self.cookies = VkCookieJar(self._session.cookies)
         self.impersonate = self._session.impersonate
+        self.proxy_configured = resolved_proxy is not None
 
     def request(self, method: str, url: str, **kwargs: Any) -> Any:
         normalized_method = cast(HttpMethod, method.upper())

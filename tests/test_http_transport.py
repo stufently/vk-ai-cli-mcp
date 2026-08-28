@@ -8,6 +8,7 @@ import requests
 from curl_cffi.requests import Session as CurlSession
 from curl_cffi.requests.exceptions import RequestException
 
+from vk_ai.config import ProxySettings
 from vk_ai.http_transport import (
     REQUEST_TIMEOUT_SECONDS,
     SAFE_GET_RETRY_COUNT,
@@ -45,6 +46,34 @@ def test_browser_like_session_exposes_vk_api_compatible_cookie_jar() -> None:
 
     assert list(session.cookies) == [value]
     assert session.cookies.get("remixsid", domain=".vk.ru") == "secret"
+    session.close()
+
+
+def test_browser_like_session_configures_one_authenticated_proxy() -> None:
+    session = BrowserLikeSession(
+        proxy=ProxySettings(
+            url="socks5h://proxy.example:1080",
+            username="proxy-user",
+            password="proxy-password",
+        )
+    )
+
+    assert session.proxy_configured is True
+    assert session._session.proxies == {"all": "socks5h://proxy.example:1080"}
+    assert session._session.proxy_auth == ("proxy-user", "proxy-password")
+    session.close()
+
+
+def test_browser_like_session_reads_proxy_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VK_AI_PROXY_URL", "http://proxy.example:3128")
+
+    session = BrowserLikeSession()
+
+    assert session.proxy_configured is True
+    assert session._session.proxies == {"all": "http://proxy.example:3128"}
+    assert session._session.proxy_auth is None
     session.close()
 
 

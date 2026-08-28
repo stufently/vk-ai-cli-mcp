@@ -72,7 +72,13 @@ def test_web_login_url_uses_current_first_party_bootstrap(
     }
 
 
-def test_cookie_api_uses_browser_like_session(tmp_path: Path) -> None:
+def test_cookie_api_uses_browser_like_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VK_AI_PROXY_URL", "http://proxy.example:8080")
+    monkeypatch.setenv("VK_AI_PROXY_USERNAME", "proxy-user")
+    monkeypatch.setenv("VK_AI_PROXY_PASSWORD", "proxy-password")
     api = build_cookie_api(
         login="timeout-test",
         password=None,
@@ -82,6 +88,9 @@ def test_cookie_api_uses_browser_like_session(tmp_path: Path) -> None:
     assert isinstance(api.http, BrowserLikeSession)
     assert isinstance(api.http, VKLoginSession)
     assert api.http.impersonate == "chrome"
+    assert api.http.proxy_configured is True
+    assert api.http._session.proxies == {"all": "http://proxy.example:8080"}
+    assert api.http._session.proxy_auth == ("proxy-user", "proxy-password")
 
 
 def test_browser_like_login_session_rewrites_legacy_bootstrap(

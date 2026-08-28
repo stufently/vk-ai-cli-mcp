@@ -19,7 +19,7 @@ runner = CliRunner()
 def test_version_option() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "0.3.2"
+    assert result.stdout.strip() == "0.3.3"
 
 
 def test_login_help_has_no_password_or_cookie_option() -> None:
@@ -104,18 +104,53 @@ def test_mcp_help_has_no_write_or_authentication_commands() -> None:
 
 
 def test_doctor_json_is_sanitized(tmp_path: Path) -> None:
-    result = runner.invoke(app, ["doctor", "--json"], env={"VK_AI_DATA_DIR": str(tmp_path)})
+    result = runner.invoke(
+        app,
+        ["doctor", "--json"],
+        env={
+            "VK_AI_DATA_DIR": str(tmp_path),
+            "VK_AI_PROXY_URL": "socks5h://proxy.example:1080",
+            "VK_AI_PROXY_USERNAME": "private-proxy-user",
+            "VK_AI_PROXY_PASSWORD": "private-proxy-password",
+        },
+    )
 
     assert result.exit_code == 0
     report = json.loads(result.stdout)
-    assert report["app_version"] == "0.3.2"
+    assert report["app_version"] == "0.3.3"
     assert report["data_dir_source"] == "environment"
     assert report["profile_count"] == 0
+    assert report["proxy_configured"] is True
+    assert report["proxy_auth_configured"] is True
     serialized = result.stdout.casefold()
     assert str(tmp_path).casefold() not in serialized
     assert "password" not in serialized
     assert "cookie" not in serialized
     assert "token" not in serialized
+    assert "private-proxy-user" not in serialized
+    assert "private-proxy-password" not in serialized
+
+
+def test_module_proxy_configuration_error_has_no_secret_or_traceback(tmp_path: Path) -> None:
+    environment = os.environ.copy()
+    environment["VK_AI_DATA_DIR"] = str(tmp_path)
+    environment["VK_AI_PROXY_URL"] = "http://private-user:private-password@proxy.example:8080"
+
+    result = subprocess.run(
+        [sys.executable, "-m", "vk_ai", "doctor", "--json"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    output = f"{result.stdout}\n{result.stderr}".casefold()
+    assert result.returncode == 1
+    assert "keep proxy credentials out" in output
+    assert "private-user" not in output
+    assert "private-password" not in output
+    assert "traceback" not in output
+    assert "site-packages" not in output
 
 
 def test_track_accepts_negative_owner_id_as_option(

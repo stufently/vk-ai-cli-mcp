@@ -2,6 +2,10 @@ class VKAIError(Exception):
     """Base class for safe, user-facing failures."""
 
 
+class ConfigurationError(VKAIError):
+    pass
+
+
 class InvalidProfileNameError(VKAIError):
     pass
 

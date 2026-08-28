@@ -17,7 +17,13 @@ def dependency_version(distribution: str) -> str:
         return "missing"
 
 
-def build_doctor_report(data_dir: Path, *, profile_count: int) -> dict[str, Any]:
+def build_doctor_report(
+    data_dir: Path,
+    *,
+    profile_count: int,
+    proxy_configured: bool = False,
+    proxy_auth_configured: bool = False,
+) -> dict[str, Any]:
     mode = stat.S_IMODE(data_dir.stat().st_mode)
     windows = platform.system() == "Windows"
     return {
@@ -29,4 +35,6 @@ def build_doctor_report(data_dir: Path, *, profile_count: int) -> dict[str, Any]
         "data_dir_permissions_secure": None if windows else mode == 0o700,
         "vk_api_version": dependency_version("vk-api"),
         "profile_count": profile_count,
+        "proxy_configured": proxy_configured,
+        "proxy_auth_configured": proxy_auth_configured,
     }

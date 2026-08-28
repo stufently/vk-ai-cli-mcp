@@ -397,6 +397,41 @@ uv run vk-ai profile create test
 
 Используйте одинаковое значение `VK_AI_DATA_DIR` при создании профиля, входе, запуске команд и MCP.
 
+## Прокси
+
+Один фиксированный HTTP(S) или SOCKS5-прокси можно применить ко всем запросам VK через переменные
+окружения. Адрес обязательно содержит схему, host и port; логин и пароль задаются отдельно.
+
+Linux/macOS:
+
+```console
+export VK_AI_PROXY_URL="socks5h://proxy.example:1080"
+export VK_AI_PROXY_USERNAME="proxy-login"
+export VK_AI_PROXY_PASSWORD="proxy-password"
+uv run vk-ai doctor
+```
+
+PowerShell:
+
+```powershell
+$env:VK_AI_PROXY_URL = "socks5h://proxy.example:1080"
+$env:VK_AI_PROXY_USERNAME = "proxy-login"
+$env:VK_AI_PROXY_PASSWORD = "proxy-password"
+uv run vk-ai doctor
+```
+
+Поддерживаемые схемы: `http://`, `https://`, `socks5://`, `socks5h://`. Для SOCKS рекомендуется
+`socks5h://`: тогда DNS-имя VK разрешает прокси, а не локальная машина. Если прокси не требует
+авторизации, не задавайте обе credential-переменные. Нельзя помещать `login:password@` внутрь
+`VK_AI_PROXY_URL`.
+
+Один и тот же прокси должен использоваться при `auth login`, импорте/проверке cookies, последующих
+CLI-командах и запуске MCP. Смена IP после создания VK-сессии может привести к `logged_out` или
+дополнительной проверке. Программа не переключает и не перебирает прокси автоматически.
+
+`doctor` сообщает только `configured`/`not configured`; URL, логин и пароль не выводятся. Не
+добавляйте credentials в репозиторий, README, баг-репорт или общедоступный `.env`.
+
 ## MCP-сервер
 
 Сначала выполните вход через локальный CLI. Авторизация намеренно не экспортируется в MCP:
@@ -449,7 +484,10 @@ GUI-клиент может не видеть `uv` из пользователь
         "serve"
       ],
       "env": {
-        "VK_AI_DATA_DIR": "/secure/test/vk-ai-data"
+        "VK_AI_DATA_DIR": "/secure/test/vk-ai-data",
+        "VK_AI_PROXY_URL": "socks5h://proxy.example:1080",
+        "VK_AI_PROXY_USERNAME": "proxy-login",
+        "VK_AI_PROXY_PASSWORD": "proxy-password"
       }
     }
   }
@@ -540,6 +578,13 @@ uv run vk-ai auth import-cookies personal --file /secure/path/vk-cookies.json --
 Не повторяйте вход сразу. Подождите и запустите одну новую попытку позднее. Программа специально не
 перебирает proxy и не выполняет автоматические повторы POST. Код VK `password_bruteforce` также
 попадает в эту категорию; выдержите указанный VK cooldown (он может составлять несколько часов).
+
+### Ошибка конфигурации proxy
+
+Проверьте, что `VK_AI_PROXY_URL` содержит схему, host и port, например
+`socks5h://proxy.example:1080`. Если задана одна credential-переменная, необходимо задать и вторую.
+После изменения окружения перезапустите CLI или MCP-процесс. Значения credentials в баг-репорт не
+включайте.
 
 ### `VK requires an additional interactive verification`
 
