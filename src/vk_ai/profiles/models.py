@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from vk_ai.constants import PROFILE_SCHEMA_VERSION
+from vk_ai.identity import DeviceIdentity, generate_device_identity
 
 
 def utc_now() -> datetime:
@@ -18,5 +19,6 @@ class Profile(BaseModel):
     slug: str
     login_hint: str | None = None
     owner_id: int | None = None
+    device: DeviceIdentity = Field(default_factory=generate_device_identity)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)

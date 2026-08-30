@@ -13,9 +13,16 @@ from typer._click.utils import strip_ansi
 from typer.testing import CliRunner
 
 from vk_ai.audio.models import AudioTrack
+from vk_ai.auth.lifecycle import SessionOutcome, SessionStage
 from vk_ai.auth.models import AuthState, AuthStatus
-from vk_ai.cli import app
-from vk_ai.exceptions import RateLimitedError
+from vk_ai.cli import CHALLENGE_EXIT_CODE, REAUTH_EXIT_CODE, UNAVAILABLE_EXIT_CODE, app
+from vk_ai.exceptions import (
+    ChallengeRequiredError,
+    HumanActionRequiredError,
+    RateLimitedError,
+    ReauthRequiredError,
+    SessionUnavailableError,
+)
 
 runner = CliRunner()
 
@@ -434,3 +441,152 @@ def test_module_domain_error_has_standard_exit_code_and_no_traceback(tmp_path: P
     assert "does not exist" in output
     assert "traceback" not in output
     assert "site-packages" not in output
+
+
+def test_auto_login_does_not_retry_after_an_anti_bot_challenge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeAuthManager:
+        def status(self, profile: str) -> AuthStatus:
+            return AuthStatus(profile=profile, state=AuthState.LOGGED_OUT)
+
+        def login(self, *_args: Any, **_kwargs: Any) -> AuthStatus:
+            raise HumanActionRequiredError(
+                "VK requires an additional interactive verification.",
+                url="https://id.vk.ru/not_robot_captcha?token=abc",
+            )
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+    monkeypatch.setattr(
+        "vk_ai.cli._profiles",
+        lambda: SimpleNamespace(get=lambda _profile: SimpleNamespace(login_hint=None)),
+    )
+    monkeypatch.setattr(
+        "vk_ai.cli._run_qr_login",
+        lambda _manager, _profile: pytest.fail("a challenge must not trigger another attempt"),
+    )
+
+    result = runner.invoke(
+        app,
+        ["auth", "login", "owner", "--login", "owner@example.test", "--accept-risk"],
+        input="private-password\n",
+    )
+
+    assert result.exit_code != 0
+    assert "not_robot_captcha" in result.stdout
+
+
+def test_session_ensure_reports_a_usable_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeAuthManager:
+        def ensure(self, profile: str) -> SessionOutcome:
+            return SessionOutcome(profile=profile, stage=SessionStage.LIVE)
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(app, ["session", "ensure", "owner"])
+
+    assert result.exit_code == 0
+    assert "live" in result.stdout
+
+
+def test_session_ensure_reports_a_renewed_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeAuthManager:
+        def ensure(self, profile: str) -> SessionOutcome:
+            return SessionOutcome(profile=profile, stage=SessionStage.RENEWED)
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(app, ["session", "ensure", "owner"])
+
+    assert result.exit_code == 0
+    assert "renewed" in result.stdout
+
+
+def test_session_ensure_uses_a_distinct_exit_code_for_a_pending_challenge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeAuthManager:
+        def ensure(self, _profile: str) -> SessionOutcome:
+            raise ChallengeRequiredError("verify", url="https://id.vk.ru/not_robot_captcha")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(app, ["session", "ensure", "owner"])
+
+    assert result.exit_code == CHALLENGE_EXIT_CODE
+    assert "not_robot_captcha" in result.stdout
+
+
+def test_session_ensure_uses_a_distinct_exit_code_when_a_qr_login_is_needed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeAuthManager:
+        def ensure(self, _profile: str) -> SessionOutcome:
+            raise ReauthRequiredError("The saved VK session expired.")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(app, ["session", "ensure", "owner"])
+
+    assert result.exit_code == REAUTH_EXIT_CODE
+
+
+def test_session_ensure_json_output_is_machine_readable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeAuthManager:
+        def ensure(self, _profile: str) -> SessionOutcome:
+            raise ChallengeRequiredError("verify", url="https://id.vk.ru/not_robot_captcha")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(app, ["session", "ensure", "owner", "--json"])
+
+    payload = json.loads(result.stdout)
+    assert payload["stage"] == "challenge_required"
+    assert payload["challenge_url"] == "https://id.vk.ru/not_robot_captcha"
+
+
+def test_session_ensure_propagates_its_exit_code_through_the_real_entry_point(
+    tmp_path: Path,
+) -> None:
+    # The Typer test runner uses standalone mode, which hides how main() exits.
+    environment = {**os.environ, "VK_AI_DATA_DIR": str(tmp_path)}
+    subprocess.run(
+        [sys.executable, "-m", "vk_ai", "profile", "create", "owner"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-m", "vk_ai", "session", "ensure", "owner", "--json"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    assert result.returncode == REAUTH_EXIT_CODE
+    assert json.loads(result.stdout)["stage"] == "login_required"
+
+
+def test_session_ensure_separates_a_transient_failure_from_needing_a_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeAuthManager:
+        def ensure(self, _profile: str) -> SessionOutcome:
+            raise SessionUnavailableError("VK is unreachable right now.")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(app, ["session", "ensure", "owner", "--json"])
+
+    assert result.exit_code == UNAVAILABLE_EXIT_CODE
+    assert json.loads(result.stdout)["stage"] == "unavailable"
+
+
+def test_transient_failure_uses_a_different_code_than_reauth() -> None:
+    assert UNAVAILABLE_EXIT_CODE != REAUTH_EXIT_CODE
+    assert UNAVAILABLE_EXIT_CODE != CHALLENGE_EXIT_CODE

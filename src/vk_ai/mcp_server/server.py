@@ -9,12 +9,25 @@ from vk_ai.account import AccountService
 from vk_ai.audio import CookieAudioService
 from vk_ai.auth import CookieAuthManager
 from vk_ai.config import Settings
+from vk_ai.exceptions import (
+    ChallengeRequiredError,
+    ReauthRequiredError,
+    SessionUnavailableError,
+)
 from vk_ai.profiles import ProfileManager
 from vk_ai.social import SocialService
 from vk_ai.version import __version__
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+
+# Not read-only: it rewrites local session state and touches the VK session itself.
+MAINTENANCE = ToolAnnotations(
+    read_only_hint=False,
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=True,
@@ -63,6 +76,51 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
     def vk_auth_status(profile: str) -> dict[str, Any]:
         """Check whether a local profile's saved VK web session is authenticated."""
         return auth.status(profile).model_dump(mode="json")
+
+    @server.tool(annotations=MAINTENANCE, structured_output=True)
+    def vk_session_ensure(profile: str) -> dict[str, Any]:
+        """Renew the profile's VK session silently and report what it still needs.
+
+        Never raises for an expired session: the caller gets a stage it can act on.
+        """
+        try:
+            outcome = auth.ensure(profile)
+        except ChallengeRequiredError as exc:
+            return {
+                "profile": profile,
+                "stage": "challenge_required",
+                "challenge_url": exc.url,
+                "detail": (
+                    "VK asked the account owner to confirm this device. Open the link, "
+                    "confirm, then call this tool again."
+                ),
+            }
+        except ReauthRequiredError as exc:
+            return {
+                "profile": profile,
+                "stage": "login_required",
+                "challenge_url": None,
+                "detail": f"{exc} Run `vk-ai auth login <profile> --method qr` once.",
+            }
+        except SessionUnavailableError as exc:
+            return {
+                "profile": profile,
+                "stage": "unavailable",
+                "challenge_url": None,
+                "detail": f"{exc} This is temporary; retry rather than logging in again.",
+            }
+        detail = "The VK session is usable."
+        if outcome.proxy_changed:
+            detail += (
+                " Note: this session was created behind a different proxy or IP;"
+                " VK may ask for a verification."
+            )
+        return {
+            "profile": profile,
+            "stage": outcome.stage.value,
+            "challenge_url": None,
+            "detail": detail,
+        }
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def vk_account_whoami(profile: str) -> dict[str, Any]:

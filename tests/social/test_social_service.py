@@ -96,7 +96,7 @@ def test_confirmed_write_persists_and_checks_account_identity(tmp_path: Path) ->
     profiles.create("owner")
     service = SocialService(
         profiles,
-        client_factory=lambda _path: FakeClient(777),  # type: ignore[arg-type]
+        client_factory=lambda _path, **_kwargs: FakeClient(777),  # type: ignore[arg-type]
         action_factory=FakeActions,  # type: ignore[arg-type]
     )
 
@@ -111,7 +111,7 @@ def test_social_service_covers_basic_read_and_write_actions(tmp_path: Path) -> N
     profiles.create("owner")
     service = SocialService(
         profiles,
-        client_factory=lambda _path: FakeClient(777),  # type: ignore[arg-type]
+        client_factory=lambda _path, **_kwargs: FakeClient(777),  # type: ignore[arg-type]
         action_factory=FakeActions,  # type: ignore[arg-type]
     )
 
@@ -134,7 +134,7 @@ def test_confirmed_write_blocks_identity_mismatch(tmp_path: Path) -> None:
     profiles.save(metadata.model_copy(update={"owner_id": 123}))
     service = SocialService(
         profiles,
-        client_factory=lambda _path: FakeClient(777),  # type: ignore[arg-type]
+        client_factory=lambda _path, **_kwargs: FakeClient(777),  # type: ignore[arg-type]
         action_factory=FakeActions,  # type: ignore[arg-type]
     )
 

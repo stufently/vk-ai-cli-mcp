@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import requests
 
 from vk_ai.account.identity import parse_feed_identity
@@ -11,14 +13,21 @@ from vk_ai.web.client import VKWebClient
 
 
 class AccountService:
-    def __init__(self, profiles: ProfileManager) -> None:
+    def __init__(
+        self,
+        profiles: ProfileManager,
+        *,
+        client_factory: Callable[..., VKWebClient] | None = None,
+    ) -> None:
         self.profiles = profiles
+        self._client_factory = client_factory
 
     def whoami(self, profile: str) -> AccountIdentity:
         paths = self.profiles.paths(profile)
         metadata = self.profiles.get(profile)
         with profile_lock(paths.lock):
-            client = VKWebClient(paths.cookies)
+            factory = self._client_factory or VKWebClient
+            client = factory(paths.cookies, identity=metadata.device)
             try:
                 response = client.request("GET", "/feed2.php")
             except requests.RequestException as exc:

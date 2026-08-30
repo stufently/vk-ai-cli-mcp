@@ -31,7 +31,23 @@ class InvalidCredentialsError(AuthenticationError):
 
 
 class HumanActionRequiredError(AuthenticationError):
-    pass
+    """VK asked for a verification only the account owner can complete."""
+
+    def __init__(self, message: str | None = None, *, url: str | None = None) -> None:
+        super().__init__(message or "VK requires an interactive verification.")
+        self.url = url
+
+
+class ChallengeRequiredError(HumanActionRequiredError):
+    """A verification is outstanding; retrying before its backoff expires makes things worse."""
+
+
+class ReauthRequiredError(AuthenticationError):
+    """The session cannot be renewed automatically and needs a fresh QR approval."""
+
+
+class SessionUnavailableError(VKAIError):
+    """The session could not be checked right now; retrying later is the correct answer."""
 
 
 class AccountRestrictedError(AuthenticationError):

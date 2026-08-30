@@ -12,10 +12,10 @@ from curl_cffi.requests.models import Response
 from requests import RequestException as RequestsCompatibilityError
 
 from vk_ai.config import ProxySettings, Settings
+from vk_ai.identity import DeviceIdentity, generate_device_identity
 
 REQUEST_TIMEOUT_SECONDS = 30
 SAFE_GET_RETRY_COUNT = 2
-BROWSER_IMPERSONATE_TARGET = "chrome"
 HttpMethod = Literal["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD", "TRACE", "PATCH", "QUERY"]
 
 
@@ -63,23 +63,35 @@ class VkCookieJar:
 class BrowserLikeSession:
     """Requests-compatible HTTP/2 session with one stable browser transport profile."""
 
-    def __init__(self, *, proxy: ProxySettings | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        proxy: ProxySettings | None = None,
+        identity: DeviceIdentity | None = None,
+    ) -> None:
         resolved_proxy = proxy if proxy is not None else Settings.from_environment().proxy
+        resolved_identity = identity if identity is not None else generate_device_identity()
         proxy_options: dict[str, Any] = {}
         if resolved_proxy is not None:
             proxy_options["proxy"] = resolved_proxy.url
             if resolved_proxy.auth is not None:
                 proxy_options["proxy_auth"] = resolved_proxy.auth
         self._session: CurlSession[Response] = CurlSession(
-            impersonate=BROWSER_IMPERSONATE_TARGET,
+            impersonate=cast(Any, resolved_identity.impersonate),
             timeout=REQUEST_TIMEOUT_SECONDS,
-            headers={"Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8"},
+            headers={
+                "User-Agent": resolved_identity.user_agent,
+                "Accept-Language": resolved_identity.accept_language,
+            },
             **proxy_options,
         )
+        self.identity = resolved_identity
         self.headers = self._session.headers
         self.cookies = VkCookieJar(self._session.cookies)
         self.impersonate = self._session.impersonate
         self.proxy_configured = resolved_proxy is not None
+        # VK's mobile web only serves the credential pages when this trait is present.
+        self.cookies.set("remixmdevice", resolved_identity.screen, domain=".vk.ru", secure=True)
 
     def request(self, method: str, url: str, **kwargs: Any) -> Any:
         normalized_method = cast(HttpMethod, method.upper())
@@ -114,5 +126,5 @@ class BrowserLikeSession:
         self._session.close()
 
 
-def build_http_session() -> BrowserLikeSession:
-    return BrowserLikeSession()
+def build_http_session(identity: DeviceIdentity | None = None) -> BrowserLikeSession:
+    return BrowserLikeSession(identity=identity)

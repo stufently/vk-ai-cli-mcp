@@ -9,6 +9,7 @@ import requests
 
 from vk_ai.account.identity import parse_feed_identity
 from vk_ai.exceptions import IdentityMismatchError, VKAIError
+from vk_ai.identity import DeviceIdentity
 from vk_ai.profiles.locks import profile_lock
 from vk_ai.profiles.manager import ProfileManager
 from vk_ai.social.mobile import MobileVKActions
@@ -25,12 +26,12 @@ from vk_ai.social.models import (
 from vk_ai.web.client import VKWebClient
 
 GROUP_RE = re.compile(r"^(?:club|public|event)?\d+$|^[A-Za-z0-9_.-]{1,64}$")
-ClientFactory = Callable[[Path], VKWebClient]
+ClientFactory = Callable[..., VKWebClient]
 ActionFactory = Callable[[VKWebClient], MobileVKActions]
 
 
-def _client(path: Path) -> VKWebClient:
-    return VKWebClient(path, base_url="https://m.vk.com/")
+def _client(path: Path, *, identity: DeviceIdentity | None = None) -> VKWebClient:
+    return VKWebClient(path, base_url="https://m.vk.com/", identity=identity)
 
 
 class SocialService:
@@ -68,7 +69,7 @@ class SocialService:
         paths = self.profiles.paths(profile)
         metadata = self.profiles.get(profile)
         with profile_lock(paths.lock):
-            client = self._client_factory(paths.cookies)
+            client = self._client_factory(paths.cookies, identity=metadata.device)
             try:
                 identity_response = client.request("GET", "https://vk.ru/feed2.php")
                 owner_id = parse_feed_identity(identity_response)

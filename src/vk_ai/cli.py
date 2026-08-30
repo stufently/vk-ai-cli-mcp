@@ -18,9 +18,17 @@ from typer._click import ClickException as TyperClickException
 from vk_ai.account import AccountService
 from vk_ai.audio import AudioAlbum, AudioTrack, CookieAudioService
 from vk_ai.auth import AuthState, AuthStatus, CookieAuthManager
+from vk_ai.auth.lifecycle import SessionOutcome
 from vk_ai.config import Settings, load_local_environment
 from vk_ai.diagnostics import build_doctor_report
-from vk_ai.exceptions import AuthenticationError, VKAIError
+from vk_ai.exceptions import (
+    AuthenticationError,
+    ChallengeRequiredError,
+    HumanActionRequiredError,
+    ReauthRequiredError,
+    SessionUnavailableError,
+    VKAIError,
+)
 from vk_ai.profiles import ProfileManager
 from vk_ai.social import SocialService
 from vk_ai.version import __version__
@@ -28,6 +36,7 @@ from vk_ai.version import __version__
 app = typer.Typer(help="Manage cookie-first VK account automation profiles.", no_args_is_help=True)
 profile_app = typer.Typer(help="Create and manage local profiles.")
 auth_app = typer.Typer(help="Log in to VK web sessions without a VK Developers app.")
+session_app = typer.Typer(help="Keep saved VK sessions usable without manual steps.")
 account_app = typer.Typer(help="Inspect the authenticated VK account.")
 audio_app = typer.Typer(help="Read VK audio through the web session.")
 mcp_app = typer.Typer(help="Run the MCP server.")
@@ -38,6 +47,7 @@ friends_app = typer.Typer(help="Read and respond to incoming friend requests.")
 groups_app = typer.Typer(help="Read and change VK group membership.")
 app.add_typer(profile_app, name="profile")
 app.add_typer(auth_app, name="auth")
+app.add_typer(session_app, name="session")
 app.add_typer(account_app, name="account")
 app.add_typer(audio_app, name="audio")
 app.add_typer(mcp_app, name="mcp")
@@ -48,6 +58,11 @@ app.add_typer(friends_app, name="friends")
 app.add_typer(groups_app, name="groups")
 console = Console()
 error_console = Console(stderr=True)
+
+# Distinct codes so an unattended run can branch on the outcome.
+CHALLENGE_EXIT_CODE = 2
+REAUTH_EXIT_CODE = 3
+UNAVAILABLE_EXIT_CODE = 4
 
 
 class AuthMethod(StrEnum):
@@ -238,6 +253,13 @@ def auth_login(
 
     try:
         status = manager.login(profile, login_value, password, otp_provider, captcha_provider)
+    except HumanActionRequiredError as exc:
+        # Retrying right after an anti-bot check is what the check is watching for.
+        console.print(f"[yellow]VK asked for a verification: {exc}[/yellow]")
+        if exc.url:
+            console.print(exc.url, markup=False, highlight=False)
+        console.print("Confirm it, then run this command again. Not retrying automatically.")
+        raise typer.Exit(code=CHALLENGE_EXIT_CODE) from exc
     except AuthenticationError as exc:
         if method is AuthMethod.PASSWORD:
             raise
@@ -267,6 +289,80 @@ def _run_qr_login(manager: CookieAuthManager, profile: str) -> None:
 
     status = manager.login_qr(profile, challenge_handler, otp_provider)
     _print_status(status, json_output=False)
+
+
+@session_app.command("ensure")
+def session_ensure(
+    profile: Annotated[str, typer.Argument(help="Local profile name.")],
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Renew the saved session if needed and report whether it is usable.
+
+    Exit codes let an unattended run branch: 0 usable, 2 verification pending,
+    3 a fresh QR login is required, 4 VK was unreachable and a later retry is right.
+    """
+    try:
+        outcome: SessionOutcome = _auth().ensure(profile)
+    except ChallengeRequiredError as exc:
+        _print_session_result(
+            profile, "challenge_required", str(exc), exc.url, json_output=json_output
+        )
+        raise typer.Exit(code=CHALLENGE_EXIT_CODE) from exc
+    except ReauthRequiredError as exc:
+        _print_session_result(
+            profile,
+            "login_required",
+            f"{exc} Run `vk-ai auth login {profile} --method qr` once.",
+            None,
+            json_output=json_output,
+        )
+        raise typer.Exit(code=REAUTH_EXIT_CODE) from exc
+    except SessionUnavailableError as exc:
+        _print_session_result(
+            profile,
+            "unavailable",
+            f"{exc} This is temporary; retry rather than logging in again.",
+            None,
+            json_output=json_output,
+        )
+        raise typer.Exit(code=UNAVAILABLE_EXIT_CODE) from exc
+    detail = "The VK session is usable."
+    if outcome.proxy_changed:
+        detail += (
+            " Note: this session was created behind a different proxy or IP;"
+            " VK may ask for a verification."
+        )
+    _print_session_result(
+        profile,
+        outcome.stage.value,
+        detail,
+        None,
+        json_output=json_output,
+    )
+
+
+def _print_session_result(
+    profile: str,
+    stage: str,
+    detail: str,
+    challenge_url: str | None,
+    *,
+    json_output: bool,
+) -> None:
+    if json_output:
+        console.print_json(
+            data={
+                "profile": profile,
+                "stage": stage,
+                "detail": detail,
+                "challenge_url": challenge_url,
+            }
+        )
+        return
+    console.print(f"[bold]{profile}[/bold]: {stage}")
+    console.print(detail)
+    if challenge_url:
+        console.print(challenge_url, markup=False, highlight=False)
 
 
 @auth_app.command("status")
@@ -652,7 +748,10 @@ def doctor(
 def main() -> None:
     try:
         load_local_environment()
-        app(standalone_mode=False)
+        # click returns the exit code here instead of raising, so surface it ourselves.
+        code = app(standalone_mode=False)
+        if isinstance(code, int) and code != 0:
+            raise SystemExit(code)
     except VKAIError as exc:
         error_console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1) from None

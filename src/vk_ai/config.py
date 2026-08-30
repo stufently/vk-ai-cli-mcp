@@ -112,3 +112,12 @@ class Settings:
         override = os.environ.get("VK_AI_DATA_DIR")
         data_dir = Path(override).expanduser() if override else user_data_path(APP_NAME)
         return cls(data_dir=data_dir.resolve(), proxy=_proxy_from_environment())
+
+
+def proxy_fingerprint() -> str | None:
+    """Identify the egress a session was created on, without storing credentials."""
+    proxy = Settings.from_environment().proxy
+    if proxy is None:
+        return None
+    parsed = urlsplit(proxy.url)
+    return f"{parsed.hostname}:{parsed.port}" if parsed.hostname else None

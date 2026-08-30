@@ -46,7 +46,7 @@ def test_whoami_persists_owner_id(
     profiles.create("owner")
 
     class FakeClient:
-        def __init__(self, _cookie_file: Path) -> None:
+        def __init__(self, _cookie_file: Path, **_kwargs: Any) -> None:
             pass
 
         def request(self, method: str, path: str) -> FakeResponse:

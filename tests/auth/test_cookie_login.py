@@ -30,6 +30,7 @@ from vk_ai.exceptions import (
     SessionDataError,
 )
 from vk_ai.http_transport import BrowserLikeSession
+from vk_ai.identity import PINNED_IMPERSONATE, generate_device_identity
 from vk_ai.profiles.locks import profile_lock
 from vk_ai.profiles.manager import ProfileManager
 
@@ -61,15 +62,15 @@ def test_real_auth_dispatch_reaches_only_cookie_token_noop(tmp_path: Path) -> No
 def test_web_login_url_uses_current_first_party_bootstrap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("vk_ai.auth.cookie_login.secrets.choice", lambda _alphabet: "q")
+    identity = generate_device_identity()
 
-    parsed = urlparse(build_web_login_url())
+    parsed = urlparse(build_web_login_url(identity))
     query = parse_qs(parsed.query)
 
     assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == CURRENT_WEB_LOGIN_URL
     assert query == {
         "app_id": [str(VK_ID_MOBILE_WEB_APP_ID)],
-        "uuid": ["qqqqqq"],
+        "uuid": [identity.uuid],
         "v": [VK_ID_SDK_VERSION],
         "sdk_type": ["vkid"],
         "response_type": ["silent_token"],
@@ -93,7 +94,7 @@ def test_cookie_api_uses_browser_like_session(
 
     assert isinstance(api.http, BrowserLikeSession)
     assert isinstance(api.http, VKLoginSession)
-    assert api.http.impersonate == "chrome"
+    assert api.http.impersonate == PINNED_IMPERSONATE
     assert api.http.proxy_configured is True
     assert api.http._session.proxies == {"all": "http://proxy.example:8080"}
     assert api.http._session.proxy_auth == ("proxy-user", "proxy-password")
@@ -116,7 +117,7 @@ def test_browser_like_login_session_rewrites_legacy_bootstrap(
     monkeypatch.setattr(CurlSession, "request", fake_request)
     monkeypatch.setattr(
         "vk_ai.auth.cookie_login.build_web_login_url",
-        lambda: f"{CURRENT_WEB_LOGIN_URL}?test=1",
+        lambda _identity=None: f"{CURRENT_WEB_LOGIN_URL}?test=1",
     )
     session = VKLoginSession()
 
@@ -372,6 +373,9 @@ def test_qr_login_persists_verified_cookies_and_owner_id(tmp_path: Path) -> None
     profiles.create("owner")
 
     class FakeQrLogin:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
         def login(self, challenge_handler: Any, otp_provider: Any) -> QrLoginResult:
             del challenge_handler, otp_provider
             return QrLoginResult(
@@ -399,6 +403,9 @@ def test_qr_login_refuses_to_replace_session_with_a_different_account(tmp_path: 
     cookie_file.write_text('{"cookies": [{"name": "old"}]}', encoding="utf-8")
 
     class FakeQrLogin:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
         def login(self, challenge_handler: Any, otp_provider: Any) -> QrLoginResult:
             del challenge_handler, otp_provider
             return QrLoginResult(

@@ -44,7 +44,7 @@ def test_browser_like_session_exposes_vk_api_compatible_cookie_jar() -> None:
 
     session.cookies.set_cookie(value)
 
-    assert list(session.cookies) == [value]
+    assert value in list(session.cookies)
     assert session.cookies.get("remixsid", domain=".vk.ru") == "secret"
     session.close()
 

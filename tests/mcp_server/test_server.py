@@ -38,6 +38,7 @@ def test_mcp_exposes_only_read_only_typed_tools_by_default(tmp_path: Path) -> No
     assert names == {
         "vk_profiles_list",
         "vk_auth_status",
+        "vk_session_ensure",
         "vk_account_whoami",
         "vk_audio_list",
         "vk_audio_search",
@@ -51,7 +52,19 @@ def test_mcp_exposes_only_read_only_typed_tools_by_default(tmp_path: Path) -> No
         "vk_friends_requests",
         "vk_groups_get",
     }
-    assert all(item.annotations is not None and item.annotations.read_only_hint for item in tools)
+    # vk_session_ensure is the one default tool that mutates: it rewrites local
+    # session state and touches the VK session, so it must not claim read-only.
+    mutating = {"vk_session_ensure"}
+    assert all(
+        item.annotations is not None and item.annotations.read_only_hint
+        for item in tools
+        if item.name not in mutating
+    )
+    assert all(
+        item.annotations is not None and item.annotations.read_only_hint is False
+        for item in tools
+        if item.name in mutating
+    )
     schemas = str([item.input_schema for item in tools]).casefold()
     assert "password" not in schemas
     assert "cookie" not in schemas

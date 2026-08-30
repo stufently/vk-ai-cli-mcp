@@ -20,6 +20,7 @@ from vk_ai.exceptions import (
     UnsafeRedirectError,
     VKAIError,
 )
+from vk_ai.identity import DeviceIdentity, generate_device_identity
 
 VK_API_BASE = "https://api.vk.ru/method"
 VK_CONNECT_CODE_URL = "https://login.vk.ru/?act=connect_code_auth"
@@ -75,6 +76,8 @@ class QrChallenge:
 class QrLoginResult:
     cookies: list[dict[str, Any]] = field(repr=False)
     owner_id: int
+    access_token: str | None = field(default=None, repr=False)
+    super_app_token: str | None = field(default=None, repr=False)
 
 
 class QrWebLogin:
@@ -83,11 +86,13 @@ class QrWebLogin:
     def __init__(
         self,
         *,
-        session_factory: Callable[[], SessionLike] = VKLoginSession,
+        session_factory: Callable[..., SessionLike] = VKLoginSession,
         credentials_factory: Callable[[Any], CredentialsLike] = WebLoginCredentials,
         time_fn: Callable[[], float] = time.time,
         sleep_fn: Callable[[float], None] = time.sleep,
+        identity: DeviceIdentity | None = None,
     ) -> None:
+        self._identity = identity if identity is not None else generate_device_identity()
         self._session_factory = session_factory
         self._credentials_factory = credentials_factory
         self._time = time_fn
@@ -98,14 +103,15 @@ class QrWebLogin:
         challenge_handler: Callable[[str, int], None],
         otp_provider: Callable[[], str],
     ) -> QrLoginResult:
-        session = self._session_factory()
+        session = self._build_session()
         try:
             try:
                 challenge = self._start(session)
                 remaining = max(1, math.ceil(challenge.expires_at - self._time()))
                 challenge_handler(challenge.url, remaining)
                 approved = self._wait_for_approval(session, challenge, otp_provider)
-                self._connect_web_session(session, challenge.credentials, approved)
+                connected = self._connect_web_session(session, challenge.credentials, approved)
+                approved = {**approved, **connected}
                 identity_response = session.get(VK_FEED_IDENTITY_URL)
                 from vk_ai.account.identity import parse_feed_identity
 
@@ -115,13 +121,24 @@ class QrWebLogin:
                     raise AuthenticationError(
                         "VK approved QR login but did not create a web session."
                     )
-                return QrLoginResult(cookies=records, owner_id=owner_id)
+                return QrLoginResult(
+                    cookies=records,
+                    owner_id=owner_id,
+                    access_token=_optional_token(approved.get("access_token")),
+                    super_app_token=_optional_token(approved.get("super_app_token")),
+                )
             except VKAIError:
                 raise
             except Exception as exc:
                 self._raise_safe_flow_error(exc)
         finally:
             session.close()
+
+    def _build_session(self) -> SessionLike:
+        try:
+            return self._session_factory(identity=self._identity)
+        except TypeError:
+            return self._session_factory()
 
     def _start(self, session: SessionLike) -> QrChallenge:
         credentials = self._credentials_factory(session)
@@ -130,7 +147,8 @@ class QrWebLogin:
             credentials,
             "auth.getAuthCode",
             {
-                "device_name": "vk-ai-cli-mcp",
+                "device_name": self._identity.device_name,
+                "device_id": self._identity.device_id,
                 "auth_code_flow": 0,
                 "verification_hash": "",
                 "force_regenerate": 0,
@@ -212,7 +230,7 @@ class QrWebLogin:
         session: SessionLike,
         credentials: CredentialsLike,
         approved: dict[str, Any],
-    ) -> None:
+    ) -> dict[str, Any]:
         token = approved.get("super_app_token")
         if not isinstance(token, str) or not token:
             raise AuthenticationError("VK approved QR login without a web session token.")
@@ -246,18 +264,20 @@ class QrWebLogin:
             raise AuthenticationError("VK did not return the final QR authorization step.")
         session.get(_safe_vk_url(next_step))
 
-        if not _cookie_jar_has_auth_cookie(session.cookies):
-            access_token = data.get("access_token")
-            if isinstance(access_token, str) and access_token:
-                session.post(
-                    VK_WEB_TOKEN_URL,
-                    data={
-                        "version": 1,
-                        "app_id": VK_WEB_APP_ID,
-                        "access_token": access_token,
-                    },
-                    headers=AUTH_HEADERS,
-                )
+        access_token = data.get("access_token")
+        if not _cookie_jar_has_auth_cookie(session.cookies) and _optional_token(access_token):
+            session.post(
+                VK_WEB_TOKEN_URL,
+                data={
+                    "version": 1,
+                    "app_id": VK_WEB_APP_ID,
+                    "access_token": access_token,
+                    "device_id": self._identity.device_id,
+                },
+                headers=AUTH_HEADERS,
+            )
+        # Kept so the session can be renewed later without another QR approval.
+        return {"access_token": access_token, "super_app_token": token}
 
     def _api_method(
         self,
@@ -312,6 +332,10 @@ class QrWebLogin:
         if any(marker in message for marker in ("flood", "too many", "rate limit")):
             raise RateLimitedError("VK temporarily rate-limited QR authorization.") from exc
         raise AuthenticationError("VK QR authorization could not be completed.") from exc
+
+
+def _optional_token(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
 
 
 def _json_object(response: Any) -> dict[str, Any]:

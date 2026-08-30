@@ -11,6 +11,7 @@ from vk_ai.auth.manager import read_cookie_records
 from vk_ai.constants import ALLOWED_VK_HOSTS
 from vk_ai.exceptions import SessionDataError, UnsafeRedirectError
 from vk_ai.http_transport import build_http_session
+from vk_ai.identity import DeviceIdentity
 
 
 class VKWebClient:
@@ -22,15 +23,13 @@ class VKWebClient:
         *,
         session: requests.Session | None = None,
         base_url: str = "https://vk.ru/",
+        identity: DeviceIdentity | None = None,
     ) -> None:
-        self._session = session or build_http_session()
+        self._session = session or build_http_session(identity)
         self._base_url = self._validated_url(base_url)
         self._load_cookies(cookie_file)
         self._session.headers.update(
-            {
-                "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-                "Accept-Language": "ru,en;q=0.8",
-            }
+            {"Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8"}
         )
 
     def _load_cookies(self, path: Path) -> None:

@@ -11,8 +11,11 @@ from vk_api import exceptions as vk_exceptions
 from vk_ai.auth.cookie_import import load_browser_cookies
 from vk_ai.auth.cookie_login import CookieOnlyVkApi, build_cookie_api, restore_saved_cookies
 from vk_ai.auth.cookie_store import SecureCookieConfig
+from vk_ai.auth.lifecycle import SESSION_STATE_FILENAME, SessionLifecycle, SessionOutcome
 from vk_ai.auth.models import AuthState, AuthStatus
 from vk_ai.auth.qr_login import QrLoginResult, QrWebLogin
+from vk_ai.auth.session_state import SessionState, SessionStateStore, utc_now
+from vk_ai.config import proxy_fingerprint
 from vk_ai.exceptions import (
     AccountRestrictedError,
     AuthenticationError,
@@ -42,7 +45,7 @@ class CaptchaLike(Protocol):
 
 
 ApiFactory = Callable[..., CookieOnlyVkApi]
-QrFactory = Callable[[], QrWebLogin]
+QrFactory = Callable[..., QrWebLogin]
 
 
 def captcha_challenge_url(url: str) -> str:
@@ -103,6 +106,7 @@ class CookieAuthManager:
                 cookie_file=str(paths.cookies),
                 auth_handler=auth_handler,
                 captcha_handler=captcha_handler,
+                identity=self.profiles.get(profile).device,
             )
             try:
                 api.auth(reauth=False)
@@ -114,6 +118,8 @@ class CookieAuthManager:
                     "Unsafe token authentication stage was unexpectedly enabled."
                 )
 
+            # Renewal material from an earlier session may belong to another account.
+            self._session_store(profile).clear()
             current = self.profiles.get(profile)
             if current.login_hint is not None:
                 self.profiles.save(current.model_copy(update={"login_hint": login}))
@@ -129,7 +135,9 @@ class CookieAuthManager:
         self.profiles.get(profile)
         with profile_lock(paths.lock):
             metadata = self.profiles.get(profile)
-            result: QrLoginResult = self._qr_factory().login(challenge_handler, otp_provider)
+            result: QrLoginResult = self._qr_factory(identity=metadata.device).login(
+                challenge_handler, otp_provider
+            )
             if metadata.owner_id is not None and metadata.owner_id != result.owner_id:
                 raise IdentityMismatchError(
                     "QR approval returned a different VK account than this profile owns."
@@ -137,6 +145,15 @@ class CookieAuthManager:
             store = SecureCookieConfig(profile, filename=str(paths.cookies))
             store.cookies = result.cookies
             store.save()
+            self._session_store(profile).save(
+                SessionState(
+                    access_token=result.access_token,
+                    super_app_token=result.super_app_token,
+                    issued_at=utc_now(),
+                    last_seen_at=utc_now(),
+                    proxy_fingerprint=proxy_fingerprint(),
+                )
+            )
             if metadata.owner_id is None:
                 self.profiles.save(metadata.model_copy(update={"owner_id": result.owner_id}))
         return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
@@ -152,6 +169,7 @@ class CookieAuthManager:
                     login=metadata.login_hint or "saved-session",
                     password=None,
                     cookie_file=str(paths.cookies),
+                    identity=metadata.device,
                 )
                 restore_saved_cookies(api)
                 authenticated = bool(api.check_sid())
@@ -179,6 +197,30 @@ class CookieAuthManager:
         self.profiles.get(profile)
         with profile_lock(paths.lock):
             paths.cookies.unlink(missing_ok=True)
+            self._session_store(profile).clear()
+
+    def _session_store(self, profile: str) -> SessionStateStore:
+        paths = self.profiles.paths(profile)
+        return SessionStateStore(paths.directory / SESSION_STATE_FILENAME)
+
+    def ensure(
+        self,
+        profile: str,
+        *,
+        prober: Any = None,
+        refresher: Any = None,
+    ) -> SessionOutcome:
+        """Return a usable session, renewing it silently when VK let the old one lapse."""
+        from vk_ai.auth.renewal import probe_session, renew_session
+
+        lifecycle = SessionLifecycle(
+            self.profiles,
+            prober=prober or probe_session,
+            refresher=refresher or renew_session,
+        )
+        paths = self.profiles.paths(profile)
+        with profile_lock(paths.lock):
+            return lifecycle.ensure(profile)
 
     def import_cookies(self, profile: str, source: Path, *, replace: bool = False) -> int:
         """Import a browser JSON export without exposing cookie values."""
@@ -193,6 +235,9 @@ class CookieAuthManager:
             store = SecureCookieConfig(profile, filename=str(paths.cookies))
             store.cookies = cookies
             store.save()
+            # Imported cookies come with no renewal token; keeping the old one would let
+            # a later renewal resurrect a different account.
+            self._session_store(profile).clear()
         return len(cookies)
 
     @staticmethod

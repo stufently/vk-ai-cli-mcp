@@ -64,6 +64,7 @@ class CookieAudioService:
             login=metadata.login_hint or "saved-session",
             password=None,
             cookie_file=str(paths.cookies),
+            identity=metadata.device,
         )
         restore_saved_cookies(api)
         response = api.http.get("https://vk.ru/feed2.php", allow_redirects=False, timeout=30)
