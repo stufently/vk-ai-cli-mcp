@@ -121,3 +121,14 @@ def test_concurrent_pinning_never_leaves_a_foreign_class_installed() -> None:
 
     assert sorted(observed) == sorted(item.device_id for item in identities)
     assert vk_api_module.WebLoginCredentials is original
+
+
+def test_nested_pinning_on_one_thread_does_not_deadlock() -> None:
+    # vk_api offers no per-instance seam; a reentrant guard must not self-lock.
+    outer = generate_device_identity()
+    inner = generate_device_identity()
+
+    with pinned_credentials(outer):
+        with pinned_credentials(inner):
+            assert vk_api_module.WebLoginCredentials(StubSession()).device_id == inner.device_id
+        assert vk_api_module.WebLoginCredentials(StubSession()).device_id == outer.device_id

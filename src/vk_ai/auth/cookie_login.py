@@ -85,7 +85,8 @@ class VKLoginSession(BrowserLikeSession):
         return super().request(method, url, **kwargs)
 
 
-_CREDENTIALS_PATCH_LOCK = threading.Lock()
+# Reentrant: the same thread may nest logins, and a plain Lock would self-deadlock.
+_CREDENTIALS_PATCH_LOCK = threading.RLock()
 
 
 @contextmanager
