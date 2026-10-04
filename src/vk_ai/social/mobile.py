@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from html import unescape
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -20,6 +20,11 @@ from vk_ai.web.client import VKWebClient
 PEER_RE = re.compile(r"(?:peer|sel|id)=(-?\d+)")
 USER_PATH_RE = re.compile(r"/(?:id)?(\d+)(?:\?|$)")
 SPACE_RE = re.compile(r"\s+")
+GROUP_JOIN_TEXT = ("join", "subscribe", "вступить", "подписаться")
+GROUP_LEAVE_TEXT = ("leave", "unsubscribe", "выйти", "отписаться")
+GROUP_HREF_MARKERS = ("group", "enter", "leave", "subscribe")
+TARGET_QUERY_KEYS = ("id", "uid", "user_id", "mid")
+NON_SUBMITTED_INPUTS = frozenset({"submit", "button", "image", "reset", "file"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +49,46 @@ def page_text(html: str) -> str:
     return normalized_text(BeautifulSoup(html, "html.parser").get_text(" "))
 
 
+def visible_text(html: str) -> str:
+    """Rendered text without form controls, so a draft echoed back is not a result."""
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.find_all(["textarea", "input", "select", "script", "style"]):
+        node.decompose()
+    return SPACE_RE.sub(" ", soup.get_text(" ")).strip()
+
+
+def occurrences(html: str, message: str) -> int:
+    needle = SPACE_RE.sub(" ", message).strip()
+    return visible_text(html).count(needle) if needle else 0
+
+
+def has_marker(text: str, markers: Iterable[str]) -> bool:
+    """Whole-word match: "subscribe" must not match the text "Unsubscribe"."""
+    folded = text.casefold()
+    return any(
+        re.search(rf"(?<!\w){re.escape(marker.casefold())}(?!\w)", folded) for marker in markers
+    )
+
+
+def link_targets(href: str) -> set[int]:
+    parsed = urlparse(href)
+    targets: set[int] = set()
+    match = USER_PATH_RE.search(parsed.path)
+    if match:
+        targets.add(int(match.group(1)))
+    query = parse_qs(parsed.query)
+    for key in TARGET_QUERY_KEYS:
+        for value in query.get(key, []):
+            if value.lstrip("-").isdigit():
+                targets.add(int(value))
+    return targets
+
+
+def mentions_post(href: str, owner_id: int, post_id: int) -> bool:
+    pattern = rf"(?<![\d-]){re.escape(f'{owner_id}_{post_id}')}(?!\d)"
+    return re.search(pattern, unquote(href)) is not None
+
+
 def parse_forms(html: str, base_url: str) -> list[MobileForm]:
     soup = BeautifulSoup(html, "html.parser")
     forms: list[MobileForm] = []
@@ -58,7 +103,18 @@ def parse_forms(html: str, base_url: str) -> list[MobileForm]:
             name = control.get("name")
             if not isinstance(name, str) or not name:
                 continue
-            value = control.get("value", "")
+            input_type = str(control.get("type") or "text").casefold()
+            if control.name == "input" and input_type in NON_SUBMITTED_INPUTS:
+                continue
+            if input_type in {"checkbox", "radio"} and not control.has_attr("checked"):
+                continue
+            if control.name == "select":
+                option = control.find("option", selected=True) or control.find("option")
+                value = option.get("value", option.get_text()) if isinstance(option, Tag) else ""
+            elif control.name == "textarea":
+                value = control.get_text()
+            else:
+                value = control.get("value", "")
             fields[name] = value if isinstance(value, str) else ""
             if control.name == "textarea" or control.get("type") in {"text", "search"}:
                 text_fields.add(name)
@@ -129,13 +185,12 @@ def choose_link(
     texts = tuple(item.casefold() for item in text_markers)
     hrefs = tuple(item.casefold() for item in href_markers)
     for link in links:
-        haystack = link.text.casefold()
         href = link.href.casefold()
-        if not any(marker in haystack for marker in texts):
+        if not has_marker(link.text, texts):
             continue
         if hrefs and not any(marker in href for marker in hrefs):
             continue
-        if target_id is not None and str(target_id) not in href:
+        if target_id is not None and target_id not in link_targets(link.href):
             continue
         return link
     raise ActionNotAvailableError("VK did not offer the requested action on this page.")
@@ -144,7 +199,7 @@ def choose_link(
 class MobileVKActions:
     """Typed adapters over VK's mobile HTML forms; no raw endpoint is exposed."""
 
-    def __init__(self, client: VKWebClient, *, base_url: str = "https://m.vk.com/") -> None:
+    def __init__(self, client: VKWebClient, *, base_url: str = "https://m.vk.ru/") -> None:
         self.client = client
         self.base_url = base_url
 
@@ -215,8 +270,11 @@ class MobileVKActions:
         )
         for selector in selectors:
             for node in soup.select(selector):
+                # Nested matches would repeat the inner text; keep the innermost only.
+                if node.select_one(selector) is not None:
+                    continue
                 text = normalized_text(node.get_text(" "))
-                if text and text not in values:
+                if text:
                     values.append(text)
             if values:
                 break
@@ -233,11 +291,12 @@ class MobileVKActions:
         fields = dict(form.fields)
         fields[field] = message
         fields.setdefault("to", str(peer_id))
+        before = occurrences(page.text, message)
         sent = self._submit(form, fields)
-        if normalized_text(message) in page_text(sent.text):
+        if occurrences(sent.text, message) > before:
             return
         check = self._get(f"/mail?act=show&peer={peer_id}")
-        if normalized_text(message) not in page_text(check.text):
+        if occurrences(check.text, message) <= before:
             raise OutcomeUnknownError(
                 "VK accepted the message request, but delivery could not be verified."
             )
@@ -248,15 +307,16 @@ class MobileVKActions:
         form, field = choose_form(
             parse_forms(page.text, base),
             field_names=("message", "text"),
-            action_markers=("wall", "id"),
+            action_markers=("wall",),
         )
         fields = dict(form.fields)
         fields[field] = message
+        before = occurrences(page.text, message)
         posted = self._submit(form, fields)
-        if normalized_text(message) in page_text(posted.text):
+        if occurrences(posted.text, message) > before:
             return
         check = self._get(f"/id{owner_id}")
-        if normalized_text(message) not in page_text(check.text):
+        if occurrences(check.text, message) <= before:
             raise OutcomeUnknownError(
                 "VK accepted the wall post request, but the new post could not be verified."
             )
@@ -295,10 +355,13 @@ class MobileVKActions:
     def wall_delete(self, owner_id: int, post_id: int) -> None:
         page = self._get(f"/wall{owner_id}_{post_id}")
         base = response_url(page, self.base_url)
+        links = [
+            link
+            for link in parse_links(page.text, base)
+            if mentions_post(link.href, owner_id, post_id)
+        ]
         link = choose_link(
-            parse_links(page.text, base),
-            text_markers=("delete", "удалить"),
-            href_markers=("delete", "del"),
+            links, text_markers=("delete", "удалить"), href_markers=("delete", "del")
         )
         self._follow(link)
         check = self._get(f"/wall{owner_id}_{post_id}")
@@ -313,8 +376,7 @@ class MobileVKActions:
     def set_reaction(self, owner_id: int, post_id: int, liked: bool) -> bool:
         path = f"/wall{owner_id}_{post_id}"
         page = self._get(path)
-        base = response_url(page, self.base_url)
-        links = parse_links(page.text, base)
+        links = self._post_links(page, owner_id, post_id)
         states = [(link, self._reaction_target_state(link)) for link in links]
         if any(state is not None and state != liked for _, state in states):
             return False
@@ -324,8 +386,7 @@ class MobileVKActions:
         self._follow(link)
         check = self._get(path)
         check_states = [
-            self._reaction_target_state(item)
-            for item in parse_links(check.text, response_url(check, self.base_url))
+            self._reaction_target_state(item) for item in self._post_links(check, owner_id, post_id)
         ]
         if not any(state is not None and state != liked for state in check_states):
             raise OutcomeUnknownError(
@@ -336,14 +397,21 @@ class MobileVKActions:
     def reaction_state(self, owner_id: int, post_id: int) -> bool:
         page = self._get(f"/wall{owner_id}_{post_id}")
         states = [
-            self._reaction_target_state(item)
-            for item in parse_links(page.text, response_url(page, self.base_url))
+            self._reaction_target_state(item) for item in self._post_links(page, owner_id, post_id)
         ]
         if False in states:
             return True
         if True in states:
             return False
         raise ActionNotAvailableError("VK did not expose reaction state for this post.")
+
+    def _post_links(self, page: requests.Response, owner_id: int, post_id: int) -> list[MobileLink]:
+        """Links of this post only; comment likes on the same page must not count."""
+        return [
+            link
+            for link in parse_links(page.text, response_url(page, self.base_url))
+            if mentions_post(link.href, owner_id, post_id)
+        ]
 
     @staticmethod
     def _reaction_target_state(link: MobileLink) -> bool | None:
@@ -417,33 +485,30 @@ class MobileVKActions:
         soup = BeautifulSoup(page.text, "html.parser")
         title = normalized_text(soup.title.get_text(" ") if soup.title else group)
         links = parse_links(page.text, response_url(page, self.base_url))
-        is_member = any(
-            marker in link.text.casefold()
-            for link in links
-            for marker in ("leave group", "unsubscribe", "выйти", "отписаться")
-        )
-        return title, is_member
+        try:
+            choose_link(links, text_markers=GROUP_LEAVE_TEXT, href_markers=GROUP_HREF_MARKERS)
+        except ActionNotAvailableError:
+            return title, False
+        return title, True
 
     def set_group_membership(self, group: str, joined: bool) -> bool:
         path = f"/{group}"
         page = self._get(path)
         base = response_url(page, self.base_url)
-        join_text = ("join", "subscribe", "вступить", "подписаться")
-        leave_text = ("leave", "unsubscribe", "выйти", "отписаться")
-        desired = join_text if joined else leave_text
-        opposite = leave_text if joined else join_text
+        desired = GROUP_JOIN_TEXT if joined else GROUP_LEAVE_TEXT
+        opposite = GROUP_LEAVE_TEXT if joined else GROUP_JOIN_TEXT
         links = parse_links(page.text, base)
         try:
             link = choose_link(
                 links,
                 text_markers=desired,
-                href_markers=("group", "enter", "leave", "subscribe"),
+                href_markers=GROUP_HREF_MARKERS,
             )
         except ActionNotAvailableError:
             choose_link(
                 links,
                 text_markers=opposite,
-                href_markers=("group", "enter", "leave", "subscribe"),
+                href_markers=GROUP_HREF_MARKERS,
             )
             return False
         self._follow(link)
@@ -451,6 +516,6 @@ class MobileVKActions:
         choose_link(
             parse_links(check.text, response_url(check, self.base_url)),
             text_markers=opposite,
-            href_markers=("group", "enter", "leave", "subscribe"),
+            href_markers=GROUP_HREF_MARKERS,
         )
         return True

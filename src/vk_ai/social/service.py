@@ -25,13 +25,15 @@ from vk_ai.social.models import (
 )
 from vk_ai.web.client import VKWebClient
 
-GROUP_RE = re.compile(r"^(?:club|public|event)?\d+$|^[A-Za-z0-9_.-]{1,64}$")
+GROUP_RE = re.compile(r"^(?:club|public|event)?\d+$|^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+# Mobile pages that act on the session itself must never be opened as a "group".
+RESERVED_PATHS = frozenset({"login", "logout", "mail", "feed", "settings", "friends", "im", "id"})
 ClientFactory = Callable[..., VKWebClient]
 ActionFactory = Callable[[VKWebClient], MobileVKActions]
 
 
 def _client(path: Path, *, identity: DeviceIdentity | None = None) -> VKWebClient:
-    return VKWebClient(path, base_url="https://m.vk.com/", identity=identity)
+    return VKWebClient(path, base_url="https://m.vk.ru/", identity=identity)
 
 
 class SocialService:
@@ -59,8 +61,16 @@ class SocialService:
 
     @staticmethod
     def _group(value: str) -> str:
-        group = value.removeprefix("https://vk.ru/").removeprefix("https://vk.com/").strip("/")
-        if not GROUP_RE.fullmatch(group):
+        group = value
+        for prefix in (
+            "https://m.vk.ru/",
+            "https://m.vk.com/",
+            "https://vk.ru/",
+            "https://vk.com/",
+        ):
+            group = group.removeprefix(prefix)
+        group = group.strip("/")
+        if not GROUP_RE.fullmatch(group) or group.casefold() in RESERVED_PATHS:
             raise VKAIError("Group must be a VK numeric ID, screen name, or profile URL.")
         return group
 
