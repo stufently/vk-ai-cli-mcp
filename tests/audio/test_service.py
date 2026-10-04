@@ -211,3 +211,50 @@ def test_audio_rejects_a_different_account_without_rebinding_profile(
         getattr(audio, method)("owner", *args)
 
     assert profiles.paths("owner").metadata.read_bytes() == original
+
+
+class BrokenAudio(FakeAudio):
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def get_iter(
+        self, owner_id: int | None = None, *, offset: int = 0, **_kwargs: Any
+    ) -> list[dict[str, Any]]:
+        raise self.error
+
+    def get_audio_by_id(self, owner_id: int, audio_id: int) -> dict[str, Any]:
+        raise self.error
+
+
+def broken_service(tmp_path: Path, error: BaseException) -> CookieAudioService:
+    audio, _, _ = service(tmp_path)
+    audio._audio_factory = lambda _api, _owner_id: BrokenAudio(error)
+    return audio
+
+
+@pytest.mark.parametrize("error", [IndexError("list"), AttributeError("markup")])
+def test_scraper_layout_failures_are_not_reported_as_auth_errors(
+    tmp_path: Path, error: BaseException
+) -> None:
+    from vk_ai.exceptions import AuthenticationError, SessionDataError
+
+    with pytest.raises(SessionDataError) as caught:
+        broken_service(tmp_path, error).list_tracks("owner")
+
+    assert not isinstance(caught.value, AuthenticationError)
+
+
+def test_missing_track_is_reported_as_not_found(tmp_path: Path) -> None:
+    from vk_ai.exceptions import ActionNotAvailableError
+
+    with pytest.raises(ActionNotAvailableError, match="not found"):
+        broken_service(tmp_path, StopIteration()).get_track("owner", 1, 2)
+
+
+def test_private_audio_is_reported_as_not_accessible(tmp_path: Path) -> None:
+    from vk_api.exceptions import AccessDenied
+
+    from vk_ai.exceptions import ActionNotAvailableError
+
+    with pytest.raises(ActionNotAvailableError, match="not accessible"):
+        broken_service(tmp_path, AccessDenied("private")).list_tracks("owner")
