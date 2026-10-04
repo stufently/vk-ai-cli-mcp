@@ -122,22 +122,28 @@ def test_profile_from_a_newer_schema_is_not_downgraded(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows only probes the lock")
-def test_remove_holds_the_lock_while_deleting(
+def test_remove_hides_the_profile_before_deleting_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import vk_ai.profiles.manager as manager_module
+    from vk_ai.exceptions import ProfileNotFoundError
 
     manager = ProfileManager(tmp_path)
     manager.create("busy")
+    real_rmtree = manager_module.shutil.rmtree
     seen: list[bool] = []
 
     def checking_rmtree(path: Path) -> None:
-        with pytest.raises(ProfileLockedError), profile_lock(manager.paths("busy").lock):
+        # Mid-delete, the profile name is already gone: nothing can lock or recreate it.
+        with pytest.raises(ProfileNotFoundError), profile_lock(manager.paths("busy").lock):
             pass
+        assert manager.list() == []
         seen.append(True)
+        real_rmtree(path)
 
     monkeypatch.setattr(manager_module.shutil, "rmtree", checking_rmtree)
 
     manager.remove("busy")
 
     assert seen == [True]
+    assert list(tmp_path.joinpath("profiles").iterdir()) == []

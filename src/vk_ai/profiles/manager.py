@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import tempfile
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -175,16 +176,19 @@ class ProfileManager:
         paths = self.paths(slug)
         if not paths.directory.is_dir():
             raise ProfileNotFoundError(f"Profile '{slug}' does not exist.")
-        # Unreadable metadata must not make a profile impossible to delete.
+        # Unreadable metadata must not make a profile impossible to delete. The directory
+        # is renamed away first, atomically: once gone, profile_lock refuses the name, so
+        # no other process can recreate profile.lock while the tree is being removed.
+        tombstone = self.profiles_dir / f".{slug}.removing-{uuid.uuid4().hex}"
         if os.name == "nt":
-            # Windows cannot delete a directory with an open lock file, so the lock is
-            # only probed there; elsewhere it is held so nothing starts mid-delete.
+            # Windows cannot rename a directory holding an open lock file: probe only.
             with profile_lock(paths.lock):
                 pass
-            shutil.rmtree(paths.directory)
-            return
-        with profile_lock(paths.lock):
-            shutil.rmtree(paths.directory)
+            paths.directory.rename(tombstone)
+        else:
+            with profile_lock(paths.lock):
+                paths.directory.rename(tombstone)
+        shutil.rmtree(tombstone)
 
 
 __all__ = [
