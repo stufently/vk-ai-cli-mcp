@@ -9,7 +9,7 @@ from vk_api.vk_api import cookies_to_list, set_cookies_from_list
 from vk_ai.account.identity import parse_feed_identity
 from vk_ai.auth.manager import read_cookie_records
 from vk_ai.auth.session_state import SessionState
-from vk_ai.exceptions import AuthenticationError, HumanActionRequiredError
+from vk_ai.exceptions import AuthenticationError, HumanActionRequiredError, SessionUnavailableError
 from vk_ai.identity import DeviceIdentity
 from vk_ai.profiles.manager import ProfilePaths
 from vk_ai.web.client import VKWebClient
@@ -51,6 +51,12 @@ def _raise_if_challenged(body: str) -> None:
         )
 
 
+def _raise_if_unavailable(status_code: int) -> None:
+    # An HTTP failure is not evidence that the saved session or token has expired.
+    if status_code in {408, 429} or 500 <= status_code < 600:
+        raise SessionUnavailableError("VK is temporarily unable to check or renew the session.")
+
+
 def probe_session(
     paths: ProfilePaths,
     identity: DeviceIdentity,
@@ -65,6 +71,7 @@ def probe_session(
     client = client_factory(paths.cookies, identity=identity)
     response = client.request("GET", KEEPALIVE_PATH)
     _raise_if_challenged(getattr(response, "text", "") or "")
+    _raise_if_unavailable(response.status_code)
     try:
         return parse_feed_identity(response)
     except AuthenticationError:
@@ -110,6 +117,7 @@ def renew_session(
             },
         )
         _raise_if_challenged(getattr(response, "text", "") or "")
+        _raise_if_unavailable(response.status_code)
         records = cast(list[dict[str, Any]], cookies_to_list(session.cookies))
         # Finding the cookie we put there ourselves is not evidence that VK renewed
         # anything: only a value VK did not have before proves the exchange worked.

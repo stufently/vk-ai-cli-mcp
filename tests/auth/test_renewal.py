@@ -9,9 +9,10 @@ import requests
 from requests.cookies import create_cookie
 from vk_api.utils import cookie_to_dict
 
+from vk_ai.auth.manager import CookieAuthManager
 from vk_ai.auth.renewal import detect_challenge, probe_session, renew_session
-from vk_ai.auth.session_state import SessionState
-from vk_ai.exceptions import HumanActionRequiredError
+from vk_ai.auth.session_state import SessionState, SessionStateStore
+from vk_ai.exceptions import HumanActionRequiredError, SessionUnavailableError
 from vk_ai.identity import generate_device_identity
 from vk_ai.profiles.manager import ProfileManager
 
@@ -79,6 +80,16 @@ def test_probe_treats_a_transport_failure_as_unknown_not_dead(tmp_path: Path) ->
     client = FakeClient(requests.RequestException("network down"))
 
     with pytest.raises(requests.RequestException):
+        probe(paths_for(tmp_path), client)
+
+
+@pytest.mark.parametrize("status_code", [408, 429, 500, 502, 503, 504])
+def test_probe_reports_transient_http_failures_as_unavailable(
+    tmp_path: Path, status_code: int
+) -> None:
+    client = FakeClient(FakeResponse({}, status_code=status_code))
+
+    with pytest.raises(SessionUnavailableError):
         probe(paths_for(tmp_path), client)
 
 
@@ -187,19 +198,20 @@ class JarSession:
         def set_cookie(self, cookie: Any) -> None:
             self.append(cookie)
 
-    def __init__(self, issues: str | None = None) -> None:
+    def __init__(self, issues: str | None = None, *, response: FakeResponse | None = None) -> None:
         self.jar = JarSession.Jar()
         self.issues = issues
         self.cookies = self.jar
         self.posts: list[tuple[str, dict[str, Any]]] = []
         self.closed = False
+        self.response = response or FakeResponse({"type": "okay"})
 
     def post(self, url: str, **kwargs: Any) -> FakeResponse:
         self.posts.append((url, kwargs.get("data", {})))
         if self.issues is not None:
             self.jar.clear()
             self.jar.append(create_cookie("remixsid", self.issues, domain=".vk.ru", path="/"))
-        return FakeResponse({"type": "okay"})
+        return self.response
 
     def close(self) -> None:
         self.closed = True
@@ -247,3 +259,57 @@ def test_renewal_sends_the_stable_device_id(tmp_path: Path) -> None:
     )
 
     assert session.posts[0][1]["device_id"] == identity.device_id
+
+
+@pytest.mark.parametrize("status_code", [408, 429, 500, 502, 503, 504])
+@pytest.mark.parametrize("issues", [None, "new-but-unverified-cookie"])
+def test_renewal_reports_transient_http_failures_and_closes_the_connection(
+    tmp_path: Path, status_code: int, issues: str | None
+) -> None:
+    session = JarSession(issues=issues, response=FakeResponse({}, status_code=status_code))
+
+    with pytest.raises(SessionUnavailableError):
+        renew_session(
+            paths_with_cookie(tmp_path, "expired-session"),
+            generate_device_identity(),
+            SessionState(access_token="stored"),
+            session_factory=lambda **_k: session,
+        )
+
+    assert len(session.posts) == 1
+    assert session.closed is True
+
+
+@pytest.mark.parametrize("phase", ["probe", "renewal", "verification"])
+def test_ensure_preserves_saved_session_on_transient_http_failure(
+    tmp_path: Path, phase: str
+) -> None:
+    paths = paths_with_cookie(tmp_path, "original-session")
+    profiles = ProfileManager(tmp_path)
+    store = SessionStateStore(paths.directory / "session.json")
+    store.save(SessionState(access_token="stored-token"))
+    originals = {path: path.read_bytes() for path in (paths.cookies, paths.metadata, store.path)}
+    unavailable = FakeResponse({}, status_code=503)
+    responses = [unavailable] if phase == "probe" else [FakeResponse({"user": {"id": 0}})]
+    if phase == "verification":
+        responses.append(unavailable)
+    session = JarSession(
+        issues="fresh-session" if phase == "verification" else None,
+        response=unavailable if phase == "renewal" else None,
+    )
+
+    def prober(profile_paths: Any, identity: Any) -> int | None:
+        return probe_session(
+            profile_paths,
+            identity,
+            client_factory=lambda *_a, **_k: FakeClient(responses.pop(0)),
+        )
+
+    def refresher(profile_paths: Any, identity: Any, state: SessionState) -> list[dict[str, Any]]:
+        return renew_session(profile_paths, identity, state, session_factory=lambda **_k: session)
+
+    with pytest.raises(SessionUnavailableError):
+        CookieAuthManager(profiles).ensure("personal", prober=prober, refresher=refresher)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+    assert len(session.posts) == (0 if phase == "probe" else 1)

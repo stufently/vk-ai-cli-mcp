@@ -11,7 +11,7 @@ from vk_ai.account.identity import parse_feed_identity
 from vk_ai.audio.adapter import build_audio_adapter
 from vk_ai.audio.models import AudioAlbum, AudioTrack
 from vk_ai.auth.cookie_login import CookieOnlyVkApi, build_cookie_api, restore_saved_cookies
-from vk_ai.exceptions import AuthenticationError, VKAIError
+from vk_ai.exceptions import AuthenticationError, IdentityMismatchError, VKAIError
 from vk_ai.profiles.locks import profile_lock
 from vk_ai.profiles.manager import ProfileManager
 
@@ -69,7 +69,11 @@ class CookieAudioService:
         restore_saved_cookies(api)
         response = api.http.get("https://vk.ru/feed2.php", allow_redirects=False, timeout=30)
         owner_id = parse_feed_identity(response)
-        if metadata.owner_id != owner_id:
+        if metadata.owner_id is not None and metadata.owner_id != owner_id:
+            raise IdentityMismatchError(
+                "The saved session belongs to a different VK account than this profile owns."
+            )
+        if metadata.owner_id is None:
             self.profiles.save(metadata.model_copy(update={"owner_id": owner_id}))
         return api, owner_id
 

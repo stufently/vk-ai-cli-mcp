@@ -8,7 +8,7 @@ import requests
 
 from vk_ai.audio.service import CookieAudioService
 from vk_ai.auth.cookie_store import SecureCookieConfig
-from vk_ai.exceptions import VKAIError
+from vk_ai.exceptions import IdentityMismatchError, VKAIError
 from vk_ai.profiles.manager import ProfileManager
 
 TRACKS = [
@@ -187,3 +187,27 @@ def test_empty_search_is_rejected_before_network(tmp_path: Path) -> None:
         audio.search("owner", "   ")
 
     assert instances == []
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("list_tracks", ()),
+        ("search", ("query",)),
+        ("list_albums", ()),
+        ("get_track", (99, 123)),
+        ("from_post", (-100, 55)),
+        ("popular", ()),
+    ],
+)
+def test_audio_rejects_a_different_account_without_rebinding_profile(
+    tmp_path: Path, method: str, args: tuple[Any, ...]
+) -> None:
+    audio, profiles, _instances = service(tmp_path)
+    profiles.save(profiles.get("owner").model_copy(update={"owner_id": 777}))
+    original = profiles.paths("owner").metadata.read_bytes()
+
+    with pytest.raises(IdentityMismatchError):
+        getattr(audio, method)("owner", *args)
+
+    assert profiles.paths("owner").metadata.read_bytes() == original

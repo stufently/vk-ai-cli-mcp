@@ -21,6 +21,7 @@ from vk_ai.exceptions import (
 )
 from vk_ai.identity import DeviceIdentity
 from vk_ai.profiles.manager import ProfileManager, ProfilePaths, _atomic_write_bytes
+from vk_ai.profiles.models import Profile
 
 SESSION_STATE_FILENAME = "session.json"
 
@@ -104,7 +105,7 @@ class SessionLifecycle:
 
         owner = self._probe_owner(paths, metadata.device, store, state, now)
         if owner is not None:
-            self._require_owner(metadata.owner_id, owner)
+            self._require_owner(metadata, owner)
             store.save(state.cleared_challenge().seen_now(now=now))
             return SessionOutcome(
                 profile=profile,
@@ -146,7 +147,7 @@ class SessionLifecycle:
                 raise ReauthRequiredError(
                     "VK returned a session that does not authenticate; a new QR approval is needed."
                 )
-            self._require_owner(metadata.owner_id, renewed_owner)
+            self._require_owner(metadata, renewed_owner)
         except Exception:
             _restore(paths.cookies, previous)
             raise
@@ -181,12 +182,13 @@ class SessionLifecycle:
             # A network blip is not a reason to demand a new QR login.
             raise SessionUnavailableError("The VK session could not be checked right now.") from exc
 
-    @staticmethod
-    def _require_owner(expected: int | None, actual: int) -> None:
-        if expected is not None and expected != actual:
+    def _require_owner(self, metadata: Profile, actual: int) -> None:
+        if metadata.owner_id is not None and metadata.owner_id != actual:
             raise IdentityMismatchError(
                 "The saved session authenticates a different VK account than this profile owns."
             )
+        if metadata.owner_id is None:
+            self.profiles.save(metadata.model_copy(update={"owner_id": actual}))
 
     @staticmethod
     def _record_challenge(

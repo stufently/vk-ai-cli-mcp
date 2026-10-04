@@ -225,6 +225,23 @@ def test_live_session_belonging_to_another_account_is_refused(tmp_path: Path) ->
         lifecycle.ensure("personal")
 
 
+@pytest.mark.parametrize("renewed", [False, True])
+def test_ensure_pins_the_verified_owner_and_rejects_a_later_account_switch(
+    tmp_path: Path, renewed: bool
+) -> None:
+    probes: list[int | None] = [None, 42, 999] if renewed else [42, 999]
+    recorder = Recorder(renewed=[{"name": "remixsid", "value": "fresh"}])
+    recorder.probe = lambda _paths, _identity: probes.pop(0)  # type: ignore[method-assign]
+    lifecycle, profiles = build(tmp_path, recorder, SessionState(access_token="stored-token"))
+
+    outcome = lifecycle.ensure("personal")
+
+    assert outcome.stage is (SessionStage.RENEWED if renewed else SessionStage.LIVE)
+    assert profiles.get("personal").owner_id == 42
+    with pytest.raises(IdentityMismatchError):
+        lifecycle.ensure("personal")
+
+
 def test_renewal_returning_another_account_is_refused_and_rolled_back(tmp_path: Path) -> None:
     probes: list[int | None] = [None, 999]
     recorder = Recorder(alive=False, renewed=[{"name": "remixsid", "value": "fresh"}])
