@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from pydantic import SecretStr
 from vk_api import exceptions as vk_exceptions
+from vk_api.vk_api import cookies_to_list
 
 from vk_ai.auth.cookie_import import load_browser_cookies
 from vk_ai.auth.cookie_login import CookieOnlyVkApi, build_cookie_api, restore_saved_cookies
@@ -142,6 +143,7 @@ class CookieAuthManager:
                     raise
                 self._raise_safe_auth_error(exc)
 
+            _save_api_cookies(api)
             # Renewal material from an earlier session may belong to another account.
             self._session_store(profile).clear()
             current = self.profiles.get(profile)
@@ -312,6 +314,16 @@ class CookieAuthManager:
         if isinstance(exc, (vk_exceptions.AuthError, vk_exceptions.ApiError)):
             raise AuthenticationError("VK authentication failed.") from exc
         raise AuthenticationError("VK authentication could not be completed.") from exc
+
+
+def _save_api_cookies(api: CookieOnlyVkApi) -> None:
+    """Persist cookies VK set after vk_api saved them, e.g. on the owner check."""
+    http = getattr(api, "http", None)
+    storage = getattr(api, "storage", None)
+    if http is None or storage is None:
+        return
+    storage.cookies = cookies_to_list(http.cookies)
+    storage.save()
 
 
 def _restore_cookie_file(path: Path, previous: bytes | None) -> None:

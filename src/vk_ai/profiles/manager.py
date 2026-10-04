@@ -175,11 +175,16 @@ class ProfileManager:
         paths = self.paths(slug)
         if not paths.directory.is_dir():
             raise ProfileNotFoundError(f"Profile '{slug}' does not exist.")
-        # Unreadable metadata must not make a profile impossible to delete. The lock is
-        # only probed, not held: Windows cannot delete a directory with an open lock file.
+        # Unreadable metadata must not make a profile impossible to delete.
+        if os.name == "nt":
+            # Windows cannot delete a directory with an open lock file, so the lock is
+            # only probed there; elsewhere it is held so nothing starts mid-delete.
+            with profile_lock(paths.lock):
+                pass
+            shutil.rmtree(paths.directory)
+            return
         with profile_lock(paths.lock):
-            pass
-        shutil.rmtree(paths.directory)
+            shutil.rmtree(paths.directory)
 
 
 __all__ = [

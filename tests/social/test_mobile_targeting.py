@@ -197,3 +197,15 @@ def test_comment_links_under_the_post_url_are_never_followed() -> None:
     MobileVKActions(client).wall_delete(777, 9)  # type: ignore[arg-type]
 
     assert client.calls[1][1] == "https://m.vk.ru/wall?act=delete&post=777_9&hash=x"
+
+
+def test_draft_preview_inside_the_composer_is_not_a_delivery() -> None:
+    form = '<form method="post" action="/mail?act=send"><textarea name="message"></textarea></form>'
+    echoed = (
+        '<form method="post" action="/mail?act=send"><div class="preview">hello</div>'
+        '<textarea name="message">hello</textarea></form>'
+    )
+    client = FakeClient([response(form), response(echoed), response(echoed)])
+
+    with pytest.raises(OutcomeUnknownError):
+        MobileVKActions(client).send_message(42, "hello")  # type: ignore[arg-type]

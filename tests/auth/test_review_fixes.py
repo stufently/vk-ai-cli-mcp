@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -213,3 +214,31 @@ def test_invalid_session_state_error_does_not_chain_the_secret_input(tmp_path: P
 
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__ is True
+
+
+def test_password_login_keeps_cookies_rotated_by_the_owner_check(tmp_path: Path) -> None:
+    import requests
+
+    from vk_ai.auth.cookie_store import SecureCookieConfig
+
+    profiles, paths = saved_profile(tmp_path)
+
+    class RotatingApi(PasswordApi):
+        def __init__(self, cookie_file: str) -> None:
+            super().__init__(cookie_file, "fresh")
+            self.http = SimpleNamespace(cookies=requests.cookies.RequestsCookieJar())
+            self.storage = SecureCookieConfig("personal", filename=cookie_file)
+
+    def rotate(api: Any) -> int:
+        api.http.cookies.set("remixsid", "rotated-by-owner-check", domain=".vk.ru")
+        return 5
+
+    manager = CookieAuthManager(
+        profiles,
+        api_factory=lambda **kw: RotatingApi(kw["cookie_file"]),  # type: ignore[arg-type]
+        owner_reader=rotate,
+    )
+
+    password_login(manager)
+
+    assert stored_values(paths) == ["rotated-by-owner-check"]

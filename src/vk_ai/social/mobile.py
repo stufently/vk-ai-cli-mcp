@@ -50,17 +50,27 @@ def page_text(html: str) -> str:
     return normalized_text(BeautifulSoup(html, "html.parser").get_text(" "))
 
 
-def visible_text(html: str) -> str:
-    """Rendered text without form controls, so a draft echoed back is not a result."""
+def visible_text(html: str, *, skip_form_field: str | None = None) -> str:
+    """Rendered text without form controls, so a draft echoed back is not a result.
+
+    With ``skip_form_field`` the whole composer form holding that field is dropped too,
+    since a re-rendered composer may echo the draft outside its textarea.
+    """
     soup = BeautifulSoup(html, "html.parser")
+    if skip_form_field is not None:
+        for form in soup.find_all("form"):
+            if isinstance(form, Tag) and form.find(None, {"name": skip_form_field}):
+                form.decompose()
     for node in soup.find_all(["textarea", "input", "select", "script", "style"]):
         node.decompose()
     return SPACE_RE.sub(" ", soup.get_text(" ")).strip()
 
 
-def occurrences(html: str, message: str) -> int:
+def occurrences(html: str, message: str, *, composer_field: str | None = None) -> int:
     needle = SPACE_RE.sub(" ", message).strip()
-    return visible_text(html).count(needle) if needle else 0
+    if not needle:
+        return 0
+    return visible_text(html, skip_form_field=composer_field).count(needle)
 
 
 def has_marker(text: str, markers: Iterable[str]) -> bool:
@@ -300,12 +310,12 @@ class MobileVKActions:
         fields = dict(form.fields)
         fields[field] = message
         fields.setdefault("to", str(peer_id))
-        before = occurrences(page.text, message)
+        before = occurrences(page.text, message, composer_field=field)
         sent = self._submit(form, fields)
-        if occurrences(sent.text, message) > before:
+        if occurrences(sent.text, message, composer_field=field) > before:
             return
         check = self._get(f"/mail?act=show&peer={peer_id}")
-        if occurrences(check.text, message) <= before:
+        if occurrences(check.text, message, composer_field=field) <= before:
             raise OutcomeUnknownError(
                 "VK accepted the message request, but delivery could not be verified."
             )
@@ -320,12 +330,12 @@ class MobileVKActions:
         )
         fields = dict(form.fields)
         fields[field] = message
-        before = occurrences(page.text, message)
+        before = occurrences(page.text, message, composer_field=field)
         posted = self._submit(form, fields)
-        if occurrences(posted.text, message) > before:
+        if occurrences(posted.text, message, composer_field=field) > before:
             return
         check = self._get(f"/id{owner_id}")
-        if occurrences(check.text, message) <= before:
+        if occurrences(check.text, message, composer_field=field) <= before:
             raise OutcomeUnknownError(
                 "VK accepted the wall post request, but the new post could not be verified."
             )

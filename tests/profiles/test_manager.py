@@ -119,3 +119,25 @@ def test_profile_from_a_newer_schema_is_not_downgraded(tmp_path: Path) -> None:
         manager.get("future")
 
     assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows only probes the lock")
+def test_remove_holds_the_lock_while_deleting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import vk_ai.profiles.manager as manager_module
+
+    manager = ProfileManager(tmp_path)
+    manager.create("busy")
+    seen: list[bool] = []
+
+    def checking_rmtree(path: Path) -> None:
+        with pytest.raises(ProfileLockedError), profile_lock(manager.paths("busy").lock):
+            pass
+        seen.append(True)
+
+    monkeypatch.setattr(manager_module.shutil, "rmtree", checking_rmtree)
+
+    manager.remove("busy")
+
+    assert seen == [True]
