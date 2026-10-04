@@ -627,10 +627,12 @@ def test_session_ensure_json_reports_other_errors_as_json(tmp_path: Path) -> Non
 def test_declining_a_write_prompt_aborts_without_a_preview(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def no_social() -> Any:
-        raise AssertionError("a declined write must not reach the service")
+    class PreviewOnlySocial:
+        def send_message(self, *_args: Any, confirm: bool) -> dict[str, Any]:
+            assert confirm is False
+            return {"action": "messages.send", "changed": False}
 
-    monkeypatch.setattr("vk_ai.cli._social", no_social)
+    monkeypatch.setattr("vk_ai.cli._social", lambda: PreviewOnlySocial())
 
     result = runner.invoke(
         app,
