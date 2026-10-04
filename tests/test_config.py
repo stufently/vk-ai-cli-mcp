@@ -119,3 +119,28 @@ def test_settings_reject_invalid_proxy_configuration(
     serialized = str(captured.value)
     assert "secret" not in serialized
     assert "proxy-user" not in serialized
+
+
+def test_process_proxy_url_never_inherits_credentials_from_local_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in LOCAL_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("VK_AI_PROXY_URL", "http://other-proxy.example:8080")
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "VK_AI_DATA_DIR=/tmp/from-dotenv\n"
+        "VK_AI_PROXY_URL=socks5h://proxy.example:1080\n"
+        "VK_AI_PROXY_USERNAME=proxy-user\n"
+        "VK_AI_PROXY_PASSWORD=proxy-password\n",
+        encoding="utf-8",
+    )
+
+    assert load_local_environment(env_file) is True
+
+    settings = Settings.from_environment()
+    assert settings.proxy is not None
+    assert settings.proxy.url == "http://other-proxy.example:8080"
+    assert settings.proxy.auth is None
+    assert os.environ["VK_AI_DATA_DIR"] == "/tmp/from-dotenv"

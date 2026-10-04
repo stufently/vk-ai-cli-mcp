@@ -15,12 +15,8 @@ PROXY_URL_ENV = "VK_AI_PROXY_URL"
 PROXY_USERNAME_ENV = "VK_AI_PROXY_USERNAME"
 PROXY_PASSWORD_ENV = "VK_AI_PROXY_PASSWORD"
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks5", "socks5h"})
-LOCAL_ENV_NAMES = (
-    "VK_AI_DATA_DIR",
-    PROXY_URL_ENV,
-    PROXY_USERNAME_ENV,
-    PROXY_PASSWORD_ENV,
-)
+PROXY_ENV_NAMES = (PROXY_URL_ENV, PROXY_USERNAME_ENV, PROXY_PASSWORD_ENV)
+LOCAL_ENV_NAMES = ("VK_AI_DATA_DIR", *PROXY_ENV_NAMES)
 
 
 def load_local_environment(path: Path | None = None) -> bool:
@@ -32,7 +28,12 @@ def load_local_environment(path: Path | None = None) -> bool:
         values = dotenv_values(env_path)
     except (OSError, UnicodeError) as exc:
         raise ConfigurationError("Unable to read the local .env configuration file.") from exc
+    # The proxy settings are one unit: mixing a URL from the process with credentials from
+    # .env would send one proxy's password to another proxy.
+    proxy_from_process = any(name in os.environ for name in PROXY_ENV_NAMES)
     for name in LOCAL_ENV_NAMES:
+        if proxy_from_process and name in PROXY_ENV_NAMES:
+            continue
         value = values.get(name)
         if value is not None:
             os.environ.setdefault(name, value)
