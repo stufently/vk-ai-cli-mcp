@@ -179,3 +179,21 @@ def test_group_rejects_session_pages_and_dot_names(value: str) -> None:
 )
 def test_group_accepts_mobile_and_desktop_urls(value: str, expected: str) -> None:
     assert SocialService._group(value) == expected
+
+
+def test_comment_links_under_the_post_url_are_never_followed() -> None:
+    client = FakeClient(
+        [
+            response(
+                '<a href="?act=delete_comment&reply=55&hash=c">Delete</a>'
+                '<a href="/wall?act=delete&post=777_9&hash=x">Delete</a>',
+                "https://m.vk.ru/wall777_9",
+            ),
+            response("ok"),
+            response("Запись удалена"),
+        ]
+    )
+
+    MobileVKActions(client).wall_delete(777, 9)  # type: ignore[arg-type]
+
+    assert client.calls[1][1] == "https://m.vk.ru/wall?act=delete&post=777_9&hash=x"

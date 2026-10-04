@@ -23,6 +23,7 @@ SPACE_RE = re.compile(r"\s+")
 GROUP_JOIN_TEXT = ("join", "subscribe", "вступить", "подписаться")
 GROUP_LEAVE_TEXT = ("leave", "unsubscribe", "выйти", "отписаться")
 GROUP_HREF_MARKERS = ("group", "enter", "leave", "subscribe")
+COMMENT_LINK_MARKERS = ("reply", "comment")
 TARGET_QUERY_KEYS = ("id", "uid", "user_id", "mid")
 NON_SUBMITTED_INPUTS = frozenset({"submit", "button", "image", "reset", "file"})
 
@@ -85,8 +86,16 @@ def link_targets(href: str) -> set[int]:
 
 
 def mentions_post(href: str, owner_id: int, post_id: int) -> bool:
+    """A link acting on this post itself, not on one of its comments.
+
+    Relative comment links on the post page resolve under ``/wall{owner}_{post}`` too,
+    so the id alone does not tell them apart.
+    """
+    decoded = unquote(href)
+    if any(marker in decoded.casefold() for marker in COMMENT_LINK_MARKERS):
+        return False
     pattern = rf"(?<![\d-]){re.escape(f'{owner_id}_{post_id}')}(?!\d)"
-    return re.search(pattern, unquote(href)) is not None
+    return re.search(pattern, decoded) is not None
 
 
 def parse_forms(html: str, base_url: str) -> list[MobileForm]:

@@ -167,7 +167,7 @@ class CookieAudioService:
         with self._reading(profile, "The VK audio track could not be read.") as adapter:
             record = adapter.get_audio_by_id(owner_id, audio_id)
             if not isinstance(record, dict):
-                raise VKAIError("The requested VK audio track was not found.")
+                raise ActionNotAvailableError("The requested VK audio track was not found.")
             return AudioTrack.from_web(record, include_url=include_url)
 
     def from_post(
