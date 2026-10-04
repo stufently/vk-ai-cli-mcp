@@ -147,3 +147,32 @@ def test_remove_hides_the_profile_before_deleting_it(
 
     assert seen == [True]
     assert list(tmp_path.joinpath("profiles").iterdir()) == []
+
+
+def test_waiter_does_not_recreate_a_profile_removed_meanwhile(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    from vk_ai.exceptions import ProfileNotFoundError
+
+    manager = ProfileManager(tmp_path)
+    manager.create("gone")
+    lock_path = manager.paths("gone").lock
+    errors: list[BaseException] = []
+
+    def waiter() -> None:
+        try:
+            with profile_lock(lock_path):
+                pass
+        except BaseException as exc:
+            errors.append(exc)
+
+    with profile_lock(lock_path):
+        thread = threading.Thread(target=waiter)
+        thread.start()
+        time.sleep(0.2)  # the waiter is queued on the in-process lock
+        manager.paths("gone").directory.rename(tmp_path / "moved")
+    thread.join(5)
+
+    assert len(errors) == 1 and isinstance(errors[0], ProfileNotFoundError)
+    assert not manager.paths("gone").directory.exists()

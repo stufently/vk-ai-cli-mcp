@@ -23,7 +23,10 @@ SPACE_RE = re.compile(r"\s+")
 GROUP_JOIN_TEXT = ("join", "subscribe", "вступить", "подписаться")
 GROUP_LEAVE_TEXT = ("leave", "unsubscribe", "выйти", "отписаться")
 GROUP_HREF_MARKERS = ("group", "enter", "leave", "subscribe")
-COMMENT_LINK_MARKERS = ("reply", "comment")
+COMMENT_LINK_MARKERS = ("reply", "comment", "cid=")
+NOT_A_POST_FORM = ("search", "comment", "reply")
+GROUP_ID_QUERY_KEYS = ("gid", "group_id")
+NUMERIC_GROUP_RE = re.compile(r"(?:club|public|event)?(\d+)")
 TARGET_QUERY_KEYS = ("id", "uid", "user_id", "mid")
 NON_SUBMITTED_INPUTS = frozenset({"submit", "button", "image", "reset", "file"})
 
@@ -215,6 +218,41 @@ def choose_link(
     raise ActionNotAvailableError("VK did not offer the requested action on this page.")
 
 
+def group_ids(href: str) -> set[int]:
+    query = parse_qs(urlparse(href).query)
+    return {
+        int(value)
+        for key in GROUP_ID_QUERY_KEYS
+        for value in query.get(key, [])
+        if value.lstrip("-").isdigit()
+    }
+
+
+def group_link(links: Iterable[MobileLink], markers: Iterable[str], group: str) -> MobileLink:
+    """The membership link of this group only, never one of a recommended community.
+
+    A numeric group must match by id. For a screen name the id is unknown, so the
+    candidates must all point at one group; several distinct ids are refused as ambiguous.
+    """
+    text_markers = tuple(markers)
+    candidates = [
+        link
+        for link in links
+        if has_marker(link.text, text_markers)
+        and any(marker in link.href.casefold() for marker in GROUP_HREF_MARKERS)
+        and "notif" not in link.href.casefold()
+    ]
+    numeric = NUMERIC_GROUP_RE.fullmatch(group)
+    if numeric is not None:
+        wanted = int(numeric.group(1))
+        candidates = [link for link in candidates if wanted in group_ids(link.href)]
+    elif len({frozenset(group_ids(link.href)) for link in candidates}) > 1:
+        raise ActionNotAvailableError("VK offered membership actions for several communities.")
+    if not candidates:
+        raise ActionNotAvailableError("VK did not offer the requested action on this page.")
+    return candidates[0]
+
+
 class MobileVKActions:
     """Typed adapters over VK's mobile HTML forms; no raw endpoint is exposed."""
 
@@ -323,11 +361,13 @@ class MobileVKActions:
     def wall_post(self, owner_id: int, message: str) -> None:
         page = self._get(f"/id{owner_id}")
         base = response_url(page, self.base_url)
-        form, field = choose_form(
-            parse_forms(page.text, base),
-            field_names=("message", "text"),
-            action_markers=("wall",),
-        )
+        # Search and comment forms on the profile page carry "wall" and a text field too.
+        forms = [
+            form
+            for form in parse_forms(page.text, base)
+            if not any(marker in form.action.casefold() for marker in NOT_A_POST_FORM)
+        ]
+        form, field = choose_form(forms, field_names=("message", "text"), action_markers=("wall",))
         fields = dict(form.fields)
         fields[field] = message
         before = occurrences(page.text, message, composer_field=field)
@@ -440,6 +480,9 @@ class MobileVKActions:
             return None
         query = parse_qs(urlparse(link.href).query)
         action = " ".join(query.get("act", [])).casefold()
+        if action and "like" not in action and "reaction" not in action:
+            # e.g. act=members: the "N people like this" list, not a reaction button.
+            return None
         if "unlike" in action or any(
             marker in text for marker in ("unlike", "не нравится", "убрать отметку")
         ):
@@ -505,7 +548,7 @@ class MobileVKActions:
         title = normalized_text(soup.title.get_text(" ") if soup.title else group)
         links = parse_links(page.text, response_url(page, self.base_url))
         try:
-            choose_link(links, text_markers=GROUP_LEAVE_TEXT, href_markers=GROUP_HREF_MARKERS)
+            group_link(links, GROUP_LEAVE_TEXT, group)
         except ActionNotAvailableError:
             return title, False
         return title, True
@@ -518,23 +561,11 @@ class MobileVKActions:
         opposite = GROUP_LEAVE_TEXT if joined else GROUP_JOIN_TEXT
         links = parse_links(page.text, base)
         try:
-            link = choose_link(
-                links,
-                text_markers=desired,
-                href_markers=GROUP_HREF_MARKERS,
-            )
+            link = group_link(links, desired, group)
         except ActionNotAvailableError:
-            choose_link(
-                links,
-                text_markers=opposite,
-                href_markers=GROUP_HREF_MARKERS,
-            )
+            group_link(links, opposite, group)
             return False
         self._follow(link)
         check = self._get(path)
-        choose_link(
-            parse_links(check.text, response_url(check, self.base_url)),
-            text_markers=opposite,
-            href_markers=GROUP_HREF_MARKERS,
-        )
+        group_link(parse_links(check.text, response_url(check, self.base_url)), opposite, group)
         return True

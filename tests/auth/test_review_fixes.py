@@ -242,3 +242,15 @@ def test_password_login_keeps_cookies_rotated_by_the_owner_check(tmp_path: Path)
     password_login(manager)
 
     assert stored_values(paths) == ["rotated-by-owner-check"]
+
+
+@pytest.mark.parametrize("status_code", [429, 502])
+def test_owner_check_outage_is_reported_as_unavailable(status_code: int) -> None:
+    from vk_ai.auth.manager import read_api_owner
+
+    api = SimpleNamespace(
+        http=SimpleNamespace(get=lambda _url: Response(None, status_code=status_code))
+    )
+
+    with pytest.raises(SessionUnavailableError):
+        read_api_owner(api)  # type: ignore[arg-type]

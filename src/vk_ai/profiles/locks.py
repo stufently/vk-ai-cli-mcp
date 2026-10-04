@@ -38,6 +38,9 @@ def profile_lock(path: Path, *, timeout: float = 0) -> Iterator[None]:
         raise ProfileLockedError("The profile is busy with another operation.")
     _holders[key] = threading.get_ident()
     try:
+        # The profile may have been removed while this thread waited.
+        if not path.parent.is_dir():
+            raise ProfileNotFoundError(f"Profile '{path.parent.name}' does not exist.")
         lock = FileLock(path, timeout=timeout)
         try:
             with lock:

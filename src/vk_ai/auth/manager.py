@@ -57,7 +57,11 @@ def read_api_owner(api: CookieOnlyVkApi) -> int:
     # Imported here: vk_ai.account pulls in the web client, which imports this module.
     from vk_ai.account.identity import parse_feed_identity
 
-    return parse_feed_identity(api.http.get(OWNER_PROBE_URL))
+    response = api.http.get(OWNER_PROBE_URL)
+    status = getattr(response, "status_code", 200)
+    if status in {408, 429} or 500 <= status < 600:
+        raise SessionUnavailableError("VK could not confirm the account right now; try again.")
+    return parse_feed_identity(response)
 
 
 def captcha_challenge_url(url: str) -> str:

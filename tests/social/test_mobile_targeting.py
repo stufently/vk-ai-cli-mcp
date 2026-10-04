@@ -209,3 +209,82 @@ def test_draft_preview_inside_the_composer_is_not_a_delivery() -> None:
 
     with pytest.raises(OutcomeUnknownError):
         MobileVKActions(client).send_message(42, "hello")  # type: ignore[arg-type]
+
+
+def test_join_ignores_a_recommended_community_button() -> None:
+    client = FakeClient(
+        [
+            response(
+                '<a href="/groups?act=enter&gid=99&hash=r">Вступить</a>'
+                '<a href="/groups?act=enter&gid=1&hash=x">Вступить</a>',
+                "https://m.vk.ru/club1",
+            ),
+            response("ok"),
+            response('<a href="/groups?act=leave&gid=1&hash=y">Выйти из группы</a>'),
+        ]
+    )
+
+    MobileVKActions(client).set_group_membership("club1", True)  # type: ignore[arg-type]
+
+    assert client.calls[1][1] == "https://m.vk.ru/groups?act=enter&gid=1&hash=x"
+
+
+def test_join_by_screen_name_refuses_ambiguous_communities() -> None:
+    client = FakeClient(
+        [
+            response(
+                '<a href="/groups?act=enter&gid=99&hash=r">Join</a>'
+                '<a href="/groups?act=enter&gid=1&hash=x">Join</a>',
+                "https://m.vk.ru/somegroup",
+            )
+        ]
+    )
+
+    with pytest.raises(ActionNotAvailableError):
+        MobileVKActions(client).set_group_membership("somegroup", True)  # type: ignore[arg-type]
+
+    assert len(client.calls) == 1
+
+
+def test_notification_subscription_is_not_membership() -> None:
+    client = FakeClient(
+        [
+            response(
+                '<a href="/club1?act=subscribe_notif&gid=1">Подписаться</a>',
+                "https://m.vk.ru/club1",
+            )
+        ]
+    )
+
+    with pytest.raises(ActionNotAvailableError):
+        MobileVKActions(client).set_group_membership("club1", True)  # type: ignore[arg-type]
+
+
+def test_likes_list_link_is_not_a_reaction_button() -> None:
+    client = FakeClient(
+        [
+            response(
+                '<a href="/like?act=members&object=wall1_2">5 people like this</a>'
+                '<a href="/like?act=like&object=wall1_2&hash=h">Like</a>',
+                "https://m.vk.ru/wall1_2",
+            ),
+            response("ok"),
+            response('<a href="/like?act=unlike&object=wall1_2">Unlike</a>'),
+        ]
+    )
+
+    MobileVKActions(client).set_reaction(1, 2, True)  # type: ignore[arg-type]
+
+    assert client.calls[1][1] == "https://m.vk.ru/like?act=like&object=wall1_2&hash=h"
+
+
+def test_wall_post_skips_search_and_comment_forms() -> None:
+    page = (
+        '<form method="get" action="/wall777?act=search"><input type="text" name="text"></form>'
+        '<form method="post" action="/wall777?act=post"><textarea name="message"></textarea></form>'
+    )
+    client = FakeClient([response(page, "https://m.vk.ru/id777"), response("<div>new post</div>")])
+
+    MobileVKActions(client).wall_post(777, "new post")  # type: ignore[arg-type]
+
+    assert client.calls[1][:2] == ("POST", "https://m.vk.ru/wall777?act=post")
