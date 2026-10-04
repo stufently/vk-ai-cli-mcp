@@ -96,7 +96,7 @@ class ProfileManager:
 
     def create(self, slug: str, *, login_hint: str | None = None) -> Profile:
         paths = self.paths(slug)
-        if paths.directory.exists():
+        if paths.metadata.exists():
             raise ProfileExistsError(f"Profile '{slug}' already exists.")
         _secure_directory(self.data_dir)
         _secure_directory(self.profiles_dir)
@@ -115,6 +115,12 @@ class ProfileManager:
             raise ProfileNotFoundError(f"Profile '{slug}' cannot be read.") from exc
         if not isinstance(payload, dict):
             raise ProfileNotFoundError(f"Profile '{slug}' cannot be read.")
+        version = payload.get("schema_version")
+        if isinstance(version, int) and version > PROFILE_SCHEMA_VERSION:
+            # Rewriting it as an older schema would silently drop what a newer release stored.
+            raise ProfileNotFoundError(
+                f"Profile '{slug}' was written by a newer vk-ai version; upgrade to use it."
+            )
         try:
             profile = Profile.model_validate(self._migrated(payload))
         except ValueError as exc:
@@ -167,7 +173,12 @@ class ProfileManager:
 
     def remove(self, slug: str) -> None:
         paths = self.paths(slug)
-        self.get(slug)
+        if not paths.directory.is_dir():
+            raise ProfileNotFoundError(f"Profile '{slug}' does not exist.")
+        # Unreadable metadata must not make a profile impossible to delete. The lock is
+        # only probed, not held: Windows cannot delete a directory with an open lock file.
+        with profile_lock(paths.lock):
+            pass
         shutil.rmtree(paths.directory)
 
 

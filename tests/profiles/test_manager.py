@@ -57,3 +57,65 @@ def test_remove_deletes_only_selected_profile(tmp_path: Path) -> None:
 
     assert not manager.paths("one").directory.exists()
     assert manager.paths("two").directory.exists()
+
+
+def test_profile_lock_lets_threads_of_one_process_queue(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    lock_path = tmp_path / "profile.lock"
+    order: list[str] = []
+
+    def worker() -> None:
+        with profile_lock(lock_path):
+            order.append("second")
+
+    with profile_lock(lock_path):
+        thread = threading.Thread(target=worker)
+        thread.start()
+        time.sleep(0.2)  # the worker is now waiting, not failing
+        order.append("first")
+    thread.join(5)
+
+    assert order == ["first", "second"]
+
+
+def test_lock_on_a_missing_profile_does_not_create_it(tmp_path: Path) -> None:
+    from vk_ai.exceptions import ProfileNotFoundError
+
+    manager = ProfileManager(tmp_path)
+
+    with pytest.raises(ProfileNotFoundError), profile_lock(manager.paths("ghost").lock):
+        pass
+
+    assert not manager.paths("ghost").directory.exists()
+    manager.create("ghost")
+
+
+def test_profile_with_unreadable_metadata_can_still_be_removed(tmp_path: Path) -> None:
+    manager = ProfileManager(tmp_path)
+    manager.create("broken")
+    manager.paths("broken").metadata.write_text("{not json", encoding="utf-8")
+
+    manager.remove("broken")
+
+    assert not manager.paths("broken").directory.exists()
+
+
+def test_profile_from_a_newer_schema_is_not_downgraded(tmp_path: Path) -> None:
+    import json
+
+    from vk_ai.exceptions import ProfileNotFoundError
+
+    manager = ProfileManager(tmp_path)
+    manager.create("future")
+    path = manager.paths("future").metadata
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["schema_version"] = 99
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    before = path.read_bytes()
+
+    with pytest.raises(ProfileNotFoundError, match="newer"):
+        manager.get("future")
+
+    assert path.read_bytes() == before
