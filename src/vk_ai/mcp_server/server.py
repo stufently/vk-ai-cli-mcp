@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from typing import Any
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from vk_ai.account import AccountService
@@ -11,8 +14,10 @@ from vk_ai.auth import CookieAuthManager
 from vk_ai.config import Settings
 from vk_ai.exceptions import (
     ChallengeRequiredError,
+    ProfileLockedError,
     ReauthRequiredError,
     SessionUnavailableError,
+    VKAIError,
 )
 from vk_ai.profiles import ProfileManager
 from vk_ai.social import SocialService
@@ -41,6 +46,26 @@ WRITE = ToolAnnotations(
 )
 
 
+type ToolFn = Callable[..., Any]
+
+
+def _safe_errors[F: ToolFn](fn: F) -> F:
+    """Surface a VKAIError's message to the model; the SDK hides any other exception text.
+
+    VKAIError messages are written to be shown (no secrets, no paths), and the model
+    needs them: "outcome unknown" means do not blindly retry a write.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except VKAIError as exc:
+            raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+
+    return wrapper  # type: ignore[return-value]
+
+
 def build_server(settings: Settings | None = None, *, allow_write: bool = False) -> MCPServer:
     resolved = settings or Settings.from_environment()
     profiles = ProfileManager(resolved.data_dir)
@@ -58,7 +83,16 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         ),
     )
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def tool(**options: Any) -> Callable[[ToolFn], ToolFn]:
+        register = server.tool(**options)
+
+        def decorator(fn: ToolFn) -> ToolFn:
+            register(_safe_errors(fn))
+            return fn
+
+        return decorator
+
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_profiles_list() -> dict[str, list[dict[str, Any]]]:
         """List local VK profile names without login hints or cookie values."""
         return {
@@ -72,12 +106,12 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
             ]
         }
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_auth_status(profile: str) -> dict[str, Any]:
         """Check whether a local profile's saved VK web session is authenticated."""
         return auth.status(profile).model_dump(mode="json")
 
-    @server.tool(annotations=MAINTENANCE, structured_output=True)
+    @tool(annotations=MAINTENANCE, structured_output=True)
     def vk_session_ensure(profile: str) -> dict[str, Any]:
         """Renew the profile's VK session silently and report what it still needs.
 
@@ -102,7 +136,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
                 "challenge_url": None,
                 "detail": f"{exc} Run `vk-ai auth login <profile> --method qr` once.",
             }
-        except SessionUnavailableError as exc:
+        except (SessionUnavailableError, ProfileLockedError) as exc:
             return {
                 "profile": profile,
                 "stage": "unavailable",
@@ -122,12 +156,12 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
             "detail": detail,
         }
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_account_whoami(profile: str) -> dict[str, Any]:
         """Return the VK user ID represented by a saved web session."""
         return account.whoami(profile).model_dump(mode="json")
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_audio_list(
         profile: str,
         owner_id: int | None = None,
@@ -144,7 +178,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         )
         return {"tracks": [item.model_dump(mode="json", exclude_none=True) for item in tracks]}
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_audio_search(
         profile: str,
         query: str,
@@ -161,7 +195,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         )
         return {"tracks": [item.model_dump(mode="json", exclude_none=True) for item in tracks]}
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_audio_get(profile: str, owner_id: int, audio_id: int) -> dict[str, Any]:
         """Get one VK audio track by owner and track ID; stream URL is omitted."""
         track = audio.get_track(
@@ -172,7 +206,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         )
         return track.model_dump(mode="json", exclude_none=True)
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_audio_from_post(
         profile: str,
         owner_id: int,
@@ -189,7 +223,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         )
         return {"tracks": [item.model_dump(mode="json", exclude_none=True) for item in tracks]}
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_audio_popular(
         profile: str,
         limit: int = 20,
@@ -204,13 +238,13 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         )
         return {"tracks": [item.model_dump(mode="json", exclude_none=True) for item in tracks]}
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_messages_list(profile: str, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
         """List conversations visible to the authenticated web account."""
         items = social.conversations(profile, limit=limit)
         return {"conversations": [item.model_dump(mode="json") for item in items]}
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_messages_history(
         profile: str,
         peer_id: int,
@@ -219,7 +253,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         """Read recent text from one explicit conversation."""
         return social.message_history(profile, peer_id, limit=limit).model_dump(mode="json")
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_wall_list(
         profile: str,
         owner_id: int | None = None,
@@ -229,25 +263,25 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
         items = social.wall_posts(profile, owner_id=owner_id, limit=limit)
         return {"posts": [item.model_dump(mode="json") for item in items]}
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_reactions_get(profile: str, owner_id: int, post_id: int) -> dict[str, Any]:
         """Read the account's like state for one explicit wall post."""
         return social.reaction_state(profile, owner_id, post_id).model_dump(mode="json")
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_friends_requests(profile: str, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
         """List incoming friend requests."""
         items = social.friend_requests(profile, limit=limit)
         return {"requests": [item.model_dump(mode="json") for item in items]}
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @tool(annotations=READ_ONLY, structured_output=True)
     def vk_groups_get(profile: str, group: str) -> dict[str, Any]:
         """Read a group's title and membership state."""
         return social.group_summary(profile, group).model_dump(mode="json")
 
     if allow_write:
 
-        @server.tool(annotations=WRITE, structured_output=True)
+        @tool(annotations=WRITE, structured_output=True)
         def vk_messages_send(
             profile: str,
             peer_id: int,
@@ -259,7 +293,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
                 mode="json"
             )
 
-        @server.tool(annotations=WRITE, structured_output=True)
+        @tool(annotations=WRITE, structured_output=True)
         def vk_wall_post(
             profile: str,
             message: str,
@@ -268,7 +302,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
             """Preview or create one text post on the authenticated account's wall."""
             return social.wall_post(profile, message, confirm=confirm).model_dump(mode="json")
 
-        @server.tool(annotations=WRITE, structured_output=True)
+        @tool(annotations=WRITE, structured_output=True)
         def vk_wall_delete(
             profile: str,
             owner_id: int,
@@ -280,7 +314,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
                 mode="json"
             )
 
-        @server.tool(annotations=WRITE, structured_output=True)
+        @tool(annotations=WRITE, structured_output=True)
         def vk_reactions_set(
             profile: str,
             owner_id: int,
@@ -293,7 +327,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
                 profile, owner_id, post_id, liked, confirm=confirm
             ).model_dump(mode="json")
 
-        @server.tool(annotations=WRITE, structured_output=True)
+        @tool(annotations=WRITE, structured_output=True)
         def vk_friends_respond(
             profile: str,
             user_id: int,
@@ -305,7 +339,7 @@ def build_server(settings: Settings | None = None, *, allow_write: bool = False)
                 mode="json"
             )
 
-        @server.tool(annotations=WRITE, structured_output=True)
+        @tool(annotations=WRITE, structured_output=True)
         def vk_groups_membership_set(
             profile: str,
             group: str,

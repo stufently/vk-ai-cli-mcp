@@ -122,3 +122,18 @@ def test_mcp_registers_confirmed_write_tools_only_when_enabled(tmp_path: Path) -
         "target": "peer:42",
         "confirmed": False,
     }
+
+
+def test_mcp_tool_errors_carry_the_safe_message(tmp_path: Path) -> None:
+    server = build_server(Settings(data_dir=tmp_path))
+
+    async def call() -> Any:
+        async with Client(server) as client:
+            return await client.call_tool("vk_auth_status", {"profile": "missing"})
+
+    result = asyncio.run(call())
+
+    assert result.is_error is True
+    text = " ".join(getattr(item, "text", "") for item in result.content)
+    assert "ProfileNotFoundError" in text
+    assert "does not exist" in text

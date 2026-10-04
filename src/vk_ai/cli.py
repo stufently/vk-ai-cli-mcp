@@ -25,6 +25,7 @@ from vk_ai.exceptions import (
     AuthenticationError,
     ChallengeRequiredError,
     HumanActionRequiredError,
+    ProfileLockedError,
     ReauthRequiredError,
     SessionUnavailableError,
     VKAIError,
@@ -60,9 +61,11 @@ console = Console()
 error_console = Console(stderr=True)
 
 # Distinct codes so an unattended run can branch on the outcome.
-CHALLENGE_EXIT_CODE = 2
-REAUTH_EXIT_CODE = 3
-UNAVAILABLE_EXIT_CODE = 4
+# Kept clear of 1 (any error) and 2 (click usage errors): a cron wrapper must not read a
+# mistyped command as "go confirm the verification on your phone".
+CHALLENGE_EXIT_CODE = 10
+REAUTH_EXIT_CODE = 11
+UNAVAILABLE_EXIT_CODE = 12
 
 
 class AuthMethod(StrEnum):
@@ -100,7 +103,8 @@ def _emit_model(value: object) -> None:
 
 
 def _confirmed(yes: bool, prompt: str) -> bool:
-    return yes or typer.confirm(prompt)
+    # Declining is an abort, not a successful preview: scripts must not read it as done.
+    return yes or typer.confirm(prompt, abort=True)
 
 
 def _print_status(status: AuthStatus, *, json_output: bool) -> None:
@@ -298,8 +302,9 @@ def session_ensure(
 ) -> None:
     """Renew the saved session if needed and report whether it is usable.
 
-    Exit codes let an unattended run branch: 0 usable, 2 verification pending,
-    3 a fresh QR login is required, 4 VK was unreachable and a later retry is right.
+    Exit codes let an unattended run branch: 0 usable, 10 verification pending,
+    11 a fresh QR login is required, 12 VK was unreachable or the profile was busy and a
+    later retry is right, 1 any other error.
     """
     try:
         outcome: SessionOutcome = _auth().ensure(profile)
@@ -317,7 +322,7 @@ def session_ensure(
             json_output=json_output,
         )
         raise typer.Exit(code=REAUTH_EXIT_CODE) from exc
-    except SessionUnavailableError as exc:
+    except (SessionUnavailableError, ProfileLockedError) as exc:
         _print_session_result(
             profile,
             "unavailable",
@@ -326,6 +331,11 @@ def session_ensure(
             json_output=json_output,
         )
         raise typer.Exit(code=UNAVAILABLE_EXIT_CODE) from exc
+    except VKAIError as exc:
+        if not json_output:
+            raise
+        _print_session_result(profile, "error", str(exc), None, json_output=True)
+        raise typer.Exit(code=1) from exc
     detail = "The VK session is usable."
     if outcome.proxy_changed:
         detail += (
@@ -716,8 +726,8 @@ def doctor(
     ] = False,
 ) -> None:
     settings = Settings.from_environment()
+    # Created if missing, but never chmod-ed: the check below must report what is there.
     settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(settings.data_dir, 0o700)
     report = build_doctor_report(
         settings.data_dir,
         profile_count=len(_profiles().list()),
@@ -762,6 +772,15 @@ def main() -> None:
         raise SystemExit(exc.exit_code) from None
     except typer.Abort:
         error_console.print("Aborted.")
+        raise SystemExit(1) from None
+    except Exception as exc:
+        if os.environ.get("VK_AI_DEBUG"):
+            raise
+        # The message may hold local paths; the type alone is safe to show.
+        error_console.print(
+            f"[red]Unexpected error:[/red] {type(exc).__name__}. "
+            "Set VK_AI_DEBUG=1 to see the full traceback."
+        )
         raise SystemExit(1) from None
 
 

@@ -590,3 +590,85 @@ def test_session_ensure_separates_a_transient_failure_from_needing_a_login(
 def test_transient_failure_uses_a_different_code_than_reauth() -> None:
     assert UNAVAILABLE_EXIT_CODE != REAUTH_EXIT_CODE
     assert UNAVAILABLE_EXIT_CODE != CHALLENGE_EXIT_CODE
+
+
+def test_session_exit_codes_do_not_collide_with_usage_errors() -> None:
+    assert {CHALLENGE_EXIT_CODE, REAUTH_EXIT_CODE, UNAVAILABLE_EXIT_CODE}.isdisjoint({0, 1, 2})
+
+
+def test_session_ensure_treats_a_busy_profile_as_retry_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vk_ai.exceptions import ProfileLockedError
+
+    class FakeAuthManager:
+        def ensure(self, _profile: str) -> SessionOutcome:
+            raise ProfileLockedError("busy")
+
+    monkeypatch.setattr("vk_ai.cli._auth", lambda: FakeAuthManager())
+
+    result = runner.invoke(app, ["session", "ensure", "owner", "--json"])
+
+    assert result.exit_code == UNAVAILABLE_EXIT_CODE
+    assert json.loads(result.stdout)["stage"] == "unavailable"
+
+
+def test_session_ensure_json_reports_other_errors_as_json(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        ["session", "ensure", "missing", "--json"],
+        env={"VK_AI_DATA_DIR": str(tmp_path)},
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["stage"] == "error"
+
+
+def test_declining_a_write_prompt_aborts_without_a_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_social() -> Any:
+        raise AssertionError("a declined write must not reach the service")
+
+    monkeypatch.setattr("vk_ai.cli._social", no_social)
+
+    result = runner.invoke(
+        app,
+        ["messages", "send", "owner", "--peer-id", "42", "--message", "hi"],
+        input="n\n",
+    )
+
+    assert result.exit_code == 1
+    assert "messages.send" not in result.stdout
+
+
+def test_unexpected_errors_print_no_traceback_or_path(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("", encoding="utf-8")
+    environment = {**os.environ, "VK_AI_DATA_DIR": str(blocker / "data")}
+    environment.pop("VK_AI_DEBUG", None)
+
+    result = subprocess.run(
+        [sys.executable, "-m", "vk_ai", "doctor"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert str(tmp_path) not in result.stderr
+    assert "Unexpected error" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+def test_doctor_reports_permissions_without_changing_them(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(mode=0o755)
+    data_dir.chmod(0o755)
+
+    result = runner.invoke(app, ["doctor", "--json"], env={"VK_AI_DATA_DIR": str(data_dir)})
+
+    assert json.loads(result.stdout)["data_dir_permissions_secure"] is False
+    assert (data_dir.stat().st_mode & 0o777) == 0o755
