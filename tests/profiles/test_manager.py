@@ -149,6 +149,7 @@ def test_remove_hides_the_profile_before_deleting_it(
     assert list(tmp_path.joinpath("profiles").iterdir()) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot rename a locked directory")
 def test_waiter_does_not_recreate_a_profile_removed_meanwhile(tmp_path: Path) -> None:
     import threading
     import time
