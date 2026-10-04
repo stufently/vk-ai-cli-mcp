@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,6 +21,9 @@ VK_ROOT_URL = "https://vk.ru/"
 CURRENT_WEB_LOGIN_URL = "https://id.vk.ru/auth"
 VK_ID_MOBILE_WEB_APP_ID = 7934655
 VK_ID_SDK_VERSION = "1.3.0"
+
+# vk_api logs the session cookie and tokens at INFO; keep them out of any host's log config.
+logging.getLogger("vk_api").setLevel(logging.WARNING)
 
 
 def build_web_login_url(identity: DeviceIdentity | None = None) -> str:

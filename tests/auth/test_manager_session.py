@@ -148,7 +148,9 @@ def test_password_login_drops_renewal_material_from_the_previous_account(
         def auth(self, **_kwargs: Any) -> None:
             return None
 
-    manager = CookieAuthManager(profiles, api_factory=lambda **_k: FakeApi())
+    manager = CookieAuthManager(
+        profiles, api_factory=lambda **_k: FakeApi(), owner_reader=lambda _api: 1
+    )
     manager.login(
         "personal",
         "owner@example.test",

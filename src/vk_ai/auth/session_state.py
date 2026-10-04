@@ -106,8 +106,9 @@ class SessionStateStore:
             raise SessionDataError("Stored VK session state has an invalid format.")
         try:
             return SessionState.model_validate(payload)
-        except ValueError as exc:
-            raise SessionDataError("Stored VK session state has an invalid format.") from exc
+        except ValueError:
+            # Not chained: a validation error echoes the offending input, i.e. the tokens.
+            raise SessionDataError("Stored VK session state has an invalid format.") from None
 
     def save(self, state: SessionState) -> None:
         _atomic_json_write(self._path, state.model_dump(mode="json"))

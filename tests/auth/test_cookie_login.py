@@ -156,7 +156,7 @@ class FakeApi:
 
     def auth(self, *, reauth: bool = False) -> None:
         self.auth_calls += 1
-        assert reauth is False
+        assert reauth is True
         auth_handler = self.kwargs.get("auth_handler")
         captcha_handler = self.kwargs.get("captcha_handler")
         if callable(auth_handler):
@@ -202,7 +202,11 @@ def test_login_runs_once_without_persisting_an_unrequested_login_hint(tmp_path: 
         instances.append(instance)
         return instance
 
-    manager = CookieAuthManager(profiles, api_factory=factory)  # type: ignore[arg-type]
+    manager = CookieAuthManager(
+        profiles,
+        api_factory=factory,  # type: ignore[arg-type]
+        owner_reader=lambda _api: 1,
+    )
 
     status = manager.login(
         "owner",
@@ -227,6 +231,7 @@ def test_login_updates_a_hint_that_the_user_chose_to_store(tmp_path: Path) -> No
     manager = CookieAuthManager(
         profiles,
         api_factory=lambda **kwargs: FakeApi(**kwargs),  # type: ignore[arg-type]
+        owner_reader=lambda _api: 1,
     )
 
     manager.login(
@@ -256,7 +261,11 @@ def test_login_accepts_final_redirect_url_from_modern_captcha(tmp_path: Path) ->
         instances.append(instance)
         return instance
 
-    manager = CookieAuthManager(profiles, api_factory=factory)  # type: ignore[arg-type]
+    manager = CookieAuthManager(
+        profiles,
+        api_factory=factory,  # type: ignore[arg-type]
+        owner_reader=lambda _api: 1,
+    )
 
     manager.login(
         "owner",
@@ -288,6 +297,7 @@ def test_flood_control_is_not_retried(tmp_path: Path) -> None:
     manager = CookieAuthManager(
         profiles,
         api_factory=lambda **kwargs: FloodApi(**kwargs),  # type: ignore[arg-type]
+        owner_reader=lambda _api: 1,
     )
 
     with pytest.raises(RateLimitedError, match="rate-limited"):
@@ -313,6 +323,7 @@ def test_password_bruteforce_is_reported_as_rate_limiting(tmp_path: Path) -> Non
     manager = CookieAuthManager(
         profiles,
         api_factory=lambda **kwargs: BruteForceApi(**kwargs),  # type: ignore[arg-type]
+        owner_reader=lambda _api: 1,
     )
 
     with pytest.raises(RateLimitedError, match="rate-limited"):
@@ -347,7 +358,11 @@ def test_status_uses_saved_cookies_without_a_password(
         return instance
 
     monkeypatch.setattr("vk_ai.auth.manager.restore_saved_cookies", lambda _api: None)
-    manager = CookieAuthManager(profiles, api_factory=factory)  # type: ignore[arg-type]
+    manager = CookieAuthManager(
+        profiles,
+        api_factory=factory,  # type: ignore[arg-type]
+        owner_reader=lambda _api: 1,
+    )
 
     status = manager.status("owner")
 

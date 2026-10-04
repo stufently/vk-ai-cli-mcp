@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urljoin, urlparse
 
 import requests
+from vk_api.vk_api import cookies_to_list
 
 from vk_ai.auth.manager import read_cookie_records
 from vk_ai.constants import ALLOWED_VK_HOSTS
@@ -43,6 +44,21 @@ class VKWebClient:
                 if isinstance(record.get(key), str):
                     kwargs[key] = record[key]
             self._session.cookies.set(name, value, **kwargs)
+
+    def cookie_records(self) -> list[dict[str, Any]]:
+        """Current jar in the stored record format, including cookies VK set or rotated."""
+        return cast(list[dict[str, Any]], cookies_to_list(self._session.cookies))
+
+    def close(self) -> None:
+        close = getattr(self._session, "close", None)
+        if callable(close):
+            close()
+
+    def __enter__(self) -> VKWebClient:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     @staticmethod
     def _validated_url(url: str) -> str:

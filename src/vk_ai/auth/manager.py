@@ -24,10 +24,11 @@ from vk_ai.exceptions import (
     InvalidCredentialsError,
     RateLimitedError,
     SessionDataError,
+    SessionUnavailableError,
     VKAIError,
 )
 from vk_ai.profiles.locks import profile_lock
-from vk_ai.profiles.manager import ProfileManager
+from vk_ai.profiles.manager import ProfileManager, _atomic_write_bytes
 
 
 class CaptchaLike(Protocol):
@@ -46,6 +47,16 @@ class CaptchaLike(Protocol):
 
 ApiFactory = Callable[..., CookieOnlyVkApi]
 QrFactory = Callable[..., QrWebLogin]
+OwnerReader = Callable[[CookieOnlyVkApi], int]
+OWNER_PROBE_URL = "https://vk.ru/feed2.php"
+
+
+def read_api_owner(api: CookieOnlyVkApi) -> int:
+    """Ask VK which account the freshly authenticated web session belongs to."""
+    # Imported here: vk_ai.account pulls in the web client, which imports this module.
+    from vk_ai.account.identity import parse_feed_identity
+
+    return parse_feed_identity(api.http.get(OWNER_PROBE_URL))
 
 
 def captcha_challenge_url(url: str) -> str:
@@ -65,10 +76,12 @@ class CookieAuthManager:
         *,
         api_factory: ApiFactory = build_cookie_api,
         qr_factory: QrFactory = QrWebLogin,
+        owner_reader: OwnerReader = read_api_owner,
     ) -> None:
         self.profiles = profiles
         self._api_factory = api_factory
         self._qr_factory = qr_factory
+        self._owner_reader = owner_reader
 
     def login(
         self,
@@ -100,30 +113,56 @@ class CookieAuthManager:
             return captcha.try_again(answer)
 
         with profile_lock(paths.lock):
+            metadata = self.profiles.get(profile)
+            previous = paths.cookies.read_bytes() if paths.cookies.is_file() else None
             api = self._api_factory(
                 login=login,
                 password=password.get_secret_value(),
                 cookie_file=str(paths.cookies),
                 auth_handler=auth_handler,
                 captcha_handler=captcha_handler,
-                identity=self.profiles.get(profile).device,
+                identity=metadata.device,
             )
             try:
-                api.auth(reauth=False)
-            except Exception as exc:
+                # An explicit password login must authenticate these credentials; with
+                # reauth=False vk_api would silently keep whichever account is saved.
+                api.auth(reauth=True)
+                if api.token is not None:
+                    raise AuthenticationError(
+                        "Unsafe token authentication stage was unexpectedly enabled."
+                    )
+                owner_id = self._read_login_owner(api)
+                if metadata.owner_id is not None and metadata.owner_id != owner_id:
+                    raise IdentityMismatchError(
+                        "These credentials belong to a different VK account than this profile owns."
+                    )
+            except BaseException as exc:
+                _restore_cookie_file(paths.cookies, previous)
+                if isinstance(exc, VKAIError) or not isinstance(exc, Exception):
+                    raise
                 self._raise_safe_auth_error(exc)
-
-            if api.token is not None:
-                raise AuthenticationError(
-                    "Unsafe token authentication stage was unexpectedly enabled."
-                )
 
             # Renewal material from an earlier session may belong to another account.
             self._session_store(profile).clear()
             current = self.profiles.get(profile)
+            updates: dict[str, Any] = {}
             if current.login_hint is not None:
-                self.profiles.save(current.model_copy(update={"login_hint": login}))
+                updates["login_hint"] = login
+            if current.owner_id is None:
+                updates["owner_id"] = owner_id
+            if updates:
+                self.profiles.save(current.model_copy(update=updates))
         return AuthStatus(profile=profile, state=AuthState.AUTHENTICATED)
+
+    def _read_login_owner(self, api: CookieOnlyVkApi) -> int:
+        try:
+            return self._owner_reader(api)
+        except VKAIError:
+            raise
+        except Exception as exc:
+            raise SessionUnavailableError(
+                "VK accepted the login, but the account could not be verified; try again."
+            ) from exc
 
     def login_qr(
         self,
@@ -163,6 +202,14 @@ class CookieAuthManager:
         metadata = self.profiles.get(profile)
         if not paths.cookies.is_file():
             return AuthStatus(profile=profile, state=AuthState.LOGGED_OUT)
+        challenge = self._session_store(profile).load().challenge
+        if challenge is not None and challenge.is_blocking():
+            # Checking anyway during the backoff is exactly what VK's anti-bot watches for.
+            return AuthStatus(
+                profile=profile,
+                state=AuthState.CHALLENGE_REQUIRED,
+                detail=f"VK asked for a verification: {challenge.url}",
+            )
         try:
             with profile_lock(paths.lock):
                 api = self._api_factory(
@@ -265,6 +312,13 @@ class CookieAuthManager:
         if isinstance(exc, (vk_exceptions.AuthError, vk_exceptions.ApiError)):
             raise AuthenticationError("VK authentication failed.") from exc
         raise AuthenticationError("VK authentication could not be completed.") from exc
+
+
+def _restore_cookie_file(path: Path, previous: bytes | None) -> None:
+    if previous is None:
+        path.unlink(missing_ok=True)
+    else:
+        _atomic_write_bytes(path, previous)
 
 
 def read_cookie_records(path: Path) -> list[dict[str, Any]]:
