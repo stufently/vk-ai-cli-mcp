@@ -52,6 +52,10 @@ jobs:
   compatibility:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    env:
+      # uv otherwise picks the interpreter from .python-version and every matrix
+      # leg would silently run on the same Python.
+      UV_PYTHON: ${{ matrix.python }}
     strategy:
       fail-fast: false
       matrix:
